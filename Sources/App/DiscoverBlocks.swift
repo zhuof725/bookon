@@ -7,6 +7,10 @@ actor BlockRequestGate {
     private var active = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
+    /// 是否还有空闲并发位。调度方据此决定要不要继续出队，
+    /// 避免一次性把所有请求塞进等待队列（那会让优先级失效）。
+    var hasCapacity: Bool { active < limit }
+
     func acquire() async {
         if active < limit {
             active += 1
@@ -25,6 +29,12 @@ actor BlockRequestGate {
 }
 
 /// 发现板块数据：负责书单请求、缓存（缓存有效期）与预加载。
+///
+/// 关键约束：一个书源的发现页可能有 **255 个板块**（三八小说），滚动时每个板块
+/// 出现都会触发预加载。原实现「来一个排一个」，队列会长到几十上百，用户滚到
+/// 后面时要等前面全部跑完。现在按「重要性」排队：
+///   可见/当前分类（1） > 预加载（2）
+/// 并在请求前重新检查缓存与在途状态，避免排队期间已被别人加载过还再跑一遍。
 @MainActor
 final class DiscoverBlockLoader: ObservableObject {
     @Published private(set) var books: [String: [Book]] = [:]
@@ -32,7 +42,15 @@ final class DiscoverBlockLoader: ObservableObject {
     @Published private(set) var loading: Set<String> = []
 
     let source: BookSource
-    private var pending: Set<String> = []
+    /// 排队中的请求，优先级小的先跑。
+    private var queue: [(url: String, priority: Int, force: Bool)] = []
+    /// 正在跑（含已出队等待闸门）的 url。
+    private var inFlight: Set<String> = []
+
+    /// 可见板块 / 当前选中分类：最先加载。
+    static let priorityVisible = 1
+    /// 预加载：可见区之后才轮到。
+    static let priorityPreload = 2
 
     init(source: BookSource) { self.source = source }
 
@@ -40,42 +58,83 @@ final class DiscoverBlockLoader: ObservableObject {
     func hasFailed(_ url: String) -> Bool { failed.contains(url) }
     func isLoading(_ url: String) -> Bool { loading.contains(url) }
 
-    /// 读取板块：优先新鲜缓存，否则请求一次；force 用于下拉刷新/重试。
-    func load(_ url: String, force: Bool = false) async {
+    /// 读取板块：优先新鲜缓存，否则排队请求一次；force 用于下拉刷新/重试。
+    ///
+    /// 只负责入队，不等请求跑完——并发与顺序都由内部调度统一管。
+    /// 视图看到的是 `books` / `loading` / `failed` 的发布变化。
+    func load(_ url: String, force: Bool = false, priority: Int = priorityVisible) {
         if url.isEmpty { return }
-        if loading.contains(url) { return }
         if !force, books[url] != nil { return }
         if !force, let cached = DiscoverBlockCache.cached(source: source.bookSourceUrl, url: url) {
             books[url] = cached
             return
         }
+        enqueue(url, priority: priority, force: force)
+    }
+
+    /// 入队。同一个 url 已在队列或已在下达请求时直接复用，不会重复请求。
+    private func enqueue(_ url: String, priority: Int, force: Bool) {
+        if inFlight.contains(url) {
+            // 已经在下达请求：等它结束（perform 完成时会 resume）。
+            return
+        }
+        if let index = queue.firstIndex(where: { $0.url == url }) {
+            // 已在队列：只在优先级更高时提前，不重复入队。
+            if priority < queue[index].priority {
+                queue[index].priority = priority
+                queue.sort { $0.priority < $1.priority }
+            }
+            if force { queue[index].force = true }
+            return
+        }
+        queue.append((url, priority, force))
+        // 稳定排序：同优先级保持入队顺序（用户的阅读/滚动顺序）。
+        queue.sort { $0.priority < $1.priority }
+        pump()
+    }
+
+    private func pump() {
+        // 只在还有空闲并发位时出队：一次把整队列派发出去会让优先级失效
+        // （低优先级请求已经排在闸门队列前面了）。
+        Task {
+            while !queue.isEmpty, await BlockRequestGate.shared.hasCapacity {
+                let next = queue.removeFirst()
+                let url = next.url
+                if inFlight.contains(url) { continue }
+                inFlight.insert(url)
+                Task { await self.perform(url, force: next.force) }
+            }
+        }
+    }
+
+    private func perform(_ url: String, force: Bool) async {
         loading.insert(url)
         failed.remove(url)
         await BlockRequestGate.shared.acquire()
-        do {
-            let list = try await SourceDiagnostics.explore(source: source, url: url, page: 1)
-            books[url] = list
-            DiscoverBlockCache.store(source: source.bookSourceUrl, url: url, books: list)
-        } catch {
-            failed.insert(url)
+        // 出队到真正发出的间隔里，别的路径（列表布局 / 查看全部）可能已经加载好了；
+        // force（下拉刷新）时跳过这个复查，保证真的重新请求。
+        if !force, let cached = DiscoverBlockCache.cached(source: source.bookSourceUrl, url: url) {
+            books[url] = cached
+        } else {
+            do {
+                let list = try await SourceDiagnostics.explore(source: source, url: url, page: 1)
+                books[url] = list
+                DiscoverBlockCache.store(source: source.bookSourceUrl, url: url, books: list)
+            } catch {
+                failed.insert(url)
+            }
         }
         await BlockRequestGate.shared.release()
         loading.remove(url)
+        inFlight.remove(url)
+        pump()
     }
 
-    /// 预加载：滚动到某个板块时，向后多加载几个板块。
+    /// 预加载：滚动到某个板块时，向后多加载几个板块（低优先级）。
     func preload(_ urls: [String]) {
         for url in urls where !url.isEmpty {
-            if books[url] != nil || loading.contains(url) || pending.contains(url) { continue }
-            if DiscoverBlockCache.cached(source: source.bookSourceUrl, url: url) != nil {
-                Task { await load(url) }
-                continue
-            }
-            pending.insert(url)
-            Task {
-                await load(url)
-                pending.remove(url)
-            }
+            if books[url] != nil || inFlight.contains(url) { continue }
+            enqueue(url, priority: Self.priorityPreload, force: false)
         }
     }
 
@@ -84,7 +143,8 @@ final class DiscoverBlockLoader: ObservableObject {
         books.removeAll()
         failed.removeAll()
         loading.removeAll()
-        pending.removeAll()
+        queue.removeAll()
+        inFlight.removeAll()
     }
 }
 
@@ -97,6 +157,10 @@ struct DiscoverSectionBlock: View {
     let vertical: Bool
     let itemCount: Int
     var onAppear: (() -> Void)? = nil
+    /// 是否已经进入过可视区。LazyVStack 会提前构造屏幕外的几个板块，
+    /// `.task(id:)` 会在构造时就发起请求（255 个板块的书源会瞬间排满队列）。
+    /// 改成首次真正 onAppear 才请求，滚动到哪加载到哪。
+    @State private var appeared = false
 
     private var url: String { kind.url ?? "" }
     private var books: [Book] { loader.books(for: url) ?? [] }
@@ -110,8 +174,14 @@ struct DiscoverSectionBlock: View {
             header
             content
         }
-        .onAppear { onAppear?() }
-        .task(id: url) { await loader.load(url) }
+        .onAppear {
+            appeared = true
+            onAppear?()
+            // 首次进入可视区就在这里发起请求。不能只靠 .task(id:)：
+            // LazyVStack 会在构造屏幕外板块时就让 task 跑起来（255 个板块的
+            // 书源会瞬间排满队列），而首次算完 appeared 后 task 不会再触发。
+            loader.load(url)
+        }
     }
 
     private var header: some View {
@@ -142,7 +212,7 @@ struct DiscoverSectionBlock: View {
         if isFailed {
             HStack(spacing: 10) {
                 Text("加载失败").appFont(.footnote).foregroundStyle(palette.secondary)
-                Button("重试") { Task { await loader.load(url, force: true) } }
+                Button("重试") { loader.load(url, force: true) }
                     .appFont(.footnote.weight(.semibold))
                     .accessibilityIdentifier("discover.block.retry.\(kind.title)")
             }

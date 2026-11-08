@@ -38,6 +38,21 @@ struct HTTPResponseData: Sendable {
 /// 一次请求的解析结果。`context` 是规则上下文（可变类），但请求本身只读它；
 /// 既有实现就是把整只请求交给后台任务执行，这里用 @unchecked Sendable 保持一致。
 struct AnalyzeUrl: @unchecked Sendable {
+    /// 不保存 Cookie 的共享会话。
+    ///
+    /// 原实现每次请求都 `URLSession(configuration: cfg)` 新建一个会话：
+    /// 连接池无法复用，每个请求都要重新做 DNS + TLS 握手。发现页一个书源
+    /// 要发几十上百个板块请求，这样等于把握手成本乘以请求数。
+    /// 配置本身是常量的，一个进程内共享即可。
+    static let cookieLessSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        // 与系统默认对齐：同一主机最多 6 条并发连接。
+        cfg.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: cfg)
+    }()
+
     var url: String
     var method: String = "GET"
     var body: String?
@@ -318,12 +333,9 @@ struct AnalyzeUrl: @unchecked Sendable {
         try Task.checkCancellation()
         let session: URLSession
         if cookieJarEnabled { session = baseSession } else {
-            // ephemeral：自带的瞬态 Cookie 存储不跨会话持久化；显式禁用 Set-Cookie 与携带 Cookie。
-            // （不把 httpCookieStorage 置 nil：macOS CLI 上真 HTTP 请求会直接崩溃。）
-            let cfg = URLSessionConfiguration.ephemeral
-            cfg.httpShouldSetCookies = false
-            cfg.httpCookieAcceptPolicy = .never
-            session = URLSession(configuration: cfg)
+            // 共享会话（见 AnalyzeUrl.cookieLessSession）：不保存、也不携带 Cookie。
+            // 不为单次请求新建会话，否则连接池无法复用、每个请求都要重新握手。
+            session = AnalyzeUrl.cookieLessSession
         }
         try await rateLimitIfNeeded()
         let (_, u) = try applyRequestURL()
@@ -372,11 +384,9 @@ struct AnalyzeUrl: @unchecked Sendable {
         // enabledCookieJar=false：用不存 Cookie 的临时会话，既不发送也不保存 Set-Cookie。
         let session: URLSession
         if cookieJarEnabled { session = baseSession } else {
-            let cfg = baseSession.configuration.copy() as! URLSessionConfiguration
-            cfg.httpCookieStorage = nil
-            cfg.httpShouldSetCookies = false
-            cfg.httpCookieAcceptPolicy = .never
-            session = URLSession(configuration: cfg)
+            // 共享会话（见 AnalyzeUrl.cookieLessSession）。原来这里每次
+            // `baseSession.configuration.copy()` 再新建 URLSession，同样无法复用连接池。
+            session = AnalyzeUrl.cookieLessSession
         }
         if url.hasPrefix("data:") {
             var payload = ""

@@ -209,7 +209,7 @@ struct DiscoverSourceView: View {
         if let url = kind.url, !url.isEmpty {
             selectedKindURL = url
             if pageLayout == .list {
-                Task { await loader.load(url) }
+                loader.load(url)
             }
         }
         scrollTarget = kind.title
@@ -288,7 +288,7 @@ struct DiscoverSourceView: View {
                             } else if loader.hasFailed(url) {
                                 HStack(spacing: 10) {
                                     Text("加载失败").appFont(.footnote).foregroundStyle(palette.secondary)
-                                    Button("重试") { Task { await loader.load(url, force: true) } }
+                                    Button("重试") { loader.load(url, force: true) }
                                         .appFont(.footnote.weight(.semibold))
                                 }
                             } else {
@@ -334,7 +334,7 @@ struct DiscoverSourceView: View {
         let selected = selectedKindURL == (kind.url ?? "")
         return Button {
             selectedKindURL = kind.url
-            if let url = kind.url { Task { await loader.load(url) } }
+            if let url = kind.url { loader.load(url) }
         } label: {
             Text(kind.title)
                 .appFont(.system(size: 13, weight: selected ? .semibold : .regular))
@@ -462,21 +462,25 @@ struct DiscoverSourceView: View {
         guard selectedKindURL == nil, let first = items.first?.url else { return }
         selectedKindURL = first
         if pageLayout == .list {
-            Task { await loader.load(first) }
+            loader.load(first)
         }
     }
 
     /// 下拉刷新：清缓存并重新拉取分类与已加载的板块。
+    ///
+    /// 板块刷新改成并发：原来是 `for url in loaded { await load(force: true) }`，
+    /// 一个接一个地等，加载过 20 个板块就要等 20 轮。现在 load 只负责入队，
+    /// 由 BlockRequestGate（并发上限 4）统一执行，下拉手势不会被卡几十秒。
     private func refreshAll() async {
         DiscoverBlockCache.clear()
         DiscoverKindsCache.clear()
         let loaded = Array(loader.books.keys)
         await load(force: true)
         for url in loaded {
-            await loader.load(url, force: true)
+            loader.load(url, force: true, priority: DiscoverBlockLoader.priorityVisible)
         }
         if pageLayout == .list, let url = selectedKindURL {
-            await loader.load(url, force: true)
+            loader.load(url, force: true)
         }
     }
 }
