@@ -21,6 +21,10 @@
 
 `LibraryTab.discover`（rawValue 固定为 4，不影响已存序号）；显示顺序由 `LibraryTab.displayOrder` 决定，搜索固定在底栏最右。iOS 26 使用系统 TabView，旧版 iOS 使用 `LibraryDock`。
 
+## 请求调度稳定性
+
+`DiscoverBlockLoader.pump()` 在 MainActor 上串行化，每次取队列项前先通过 `BlockRequestGate.acquire()` 原子预留并发槽位，再检查队列并出队。旧实现先检查 `hasCapacity`，然后在 `await` 处释放 MainActor；期间其他 pump 可以取走最后一项，旧循环恢复后仍执行 `removeFirst()`，导致 Swift 数组越界并以 SIGTRAP 崩溃。现在预留槽位后再次检查队列；若刷新清空了队列，就立即归还槽位。
+
 ## 代码
 
 - 整理逻辑：`Sources/Engine/DiscoverCatalog.swift`（过滤、分组、域名、分类切节、头像色）

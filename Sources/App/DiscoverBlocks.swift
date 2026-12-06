@@ -7,10 +7,6 @@ actor BlockRequestGate {
     private var active = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
-    /// 是否还有空闲并发位。调度方据此决定要不要继续出队，
-    /// 避免一次性把所有请求塞进等待队列（那会让优先级失效）。
-    var hasCapacity: Bool { active < limit }
-
     func acquire() async {
         if active < limit {
             active += 1
@@ -46,6 +42,9 @@ final class DiscoverBlockLoader: ObservableObject {
     private var queue: [(url: String, priority: Int, force: Bool)] = []
     /// 正在跑（含已出队等待闸门）的 url。
     private var inFlight: Set<String> = []
+    /// 只允许一个调度循环存在。多个并发 pump Task 会在 await 后同时消费同一队列，
+    /// 可能一起通过旧的非空判断，随后对空数组调用 removeFirst() 并触发 SIGTRAP。
+    private var isPumping = false
 
     /// 可见板块 / 当前选中分类：最先加载。
     static let priorityVisible = 1
@@ -94,23 +93,39 @@ final class DiscoverBlockLoader: ObservableObject {
     }
 
     private func pump() {
-        // 只在还有空闲并发位时出队：一次把整队列派发出去会让优先级失效
-        // （低优先级请求已经排在闸门队列前面了）。
-        Task {
-            while !queue.isEmpty, await BlockRequestGate.shared.hasCapacity {
-                let next = queue.removeFirst()
+        // MainActor 方法在创建 Task 前同步占用调度权，保证同一 loader 只有一个
+        // 队列消费循环。取队列项前先 await gate.acquire() 原子预留并发槽位，
+        // 避免「检查 hasCapacity → await → removeFirst」期间 actor 重入造成越界。
+        guard !isPumping else { return }
+        isPumping = true
+        Task { @MainActor in
+            while !self.queue.isEmpty {
+                // acquire 要么立即占用槽位，要么排队等待；不会因 capacity 检查竞态超额派发。
+                await BlockRequestGate.shared.acquire()
+                // reset() 可能在 await 期间清空队列；归还已预留槽位后安全退出。
+                guard !self.queue.isEmpty else {
+                    await BlockRequestGate.shared.release()
+                    break
+                }
+                let next = self.queue.removeFirst()
                 let url = next.url
-                if inFlight.contains(url) { continue }
-                inFlight.insert(url)
-                Task { await self.perform(url, force: next.force) }
+                if self.inFlight.contains(url) {
+                    await BlockRequestGate.shared.release()
+                    continue
+                }
+                self.inFlight.insert(url)
+                Task { await self.perform(url, force: next.force, gateReserved: true) }
             }
+            self.isPumping = false
+            // actor 在 acquire 期间可能重入并追加新队列项；退出前再确认一次。
+            if !self.queue.isEmpty { self.pump() }
         }
     }
 
-    private func perform(_ url: String, force: Bool) async {
+    private func perform(_ url: String, force: Bool, gateReserved: Bool = false) async {
         loading.insert(url)
         failed.remove(url)
-        await BlockRequestGate.shared.acquire()
+        if !gateReserved { await BlockRequestGate.shared.acquire() }
         // 出队到真正发出的间隔里，别的路径（列表布局 / 查看全部）可能已经加载好了；
         // force（下拉刷新）时跳过这个复查，保证真的重新请求。
         if !force, let cached = DiscoverBlockCache.cached(source: source.bookSourceUrl, url: url) {

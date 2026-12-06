@@ -1,6 +1,6 @@
 import Foundation
 
-/// 「探索」页的板块版式：六种参考版式，各对应一种把 `[Book]` 排成卡片的方式。
+/// 「探索」页的板块版式：十二种参考版式，各对应一种把 `[Book]` 排成卡片的方式。
 ///
 /// 纯枚举 + 纯函数放在 Engine，SourceTest 可以离线回归；真正的视图在 App 层。
 enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
@@ -16,6 +16,18 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
     case categoryFeed
     /// 猜你喜欢：每本书一张卡，推荐理由 + 关闭按钮。
     case forYou
+    /// 编辑精选：大封面主推 + 横向精选书架。
+    case editorial
+    /// 紧凑书架：小封面横向浏览。
+    case compactRow
+    /// 横向书单：大封面卡片横向滑动。
+    case bookCarousel
+    /// 主推 + 侧列：一张大卡搭配多张小卡。
+    case asymmetricShelf
+    /// 热读榜：纵向编号列表。
+    case chart
+    /// 题材分组：多个发现分类各自形成横向书架。
+    case genreStack
 
     var id: String { rawValue }
 
@@ -27,6 +39,12 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .newBookRank: return "新书榜"
         case .categoryFeed: return "分类推荐"
         case .forYou: return "猜你喜欢"
+        case .editorial: return "编辑精选"
+        case .compactRow: return "紧凑书架"
+        case .bookCarousel: return "横向书单"
+        case .asymmetricShelf: return "主推书单"
+        case .chart: return "热读榜"
+        case .genreStack: return "题材分组"
         }
     }
 
@@ -38,6 +56,12 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .newBookRank: return "顶部筛选胶囊，带封面与徽标的双列榜单"
         case .categoryFeed: return "顶部标签，一句推荐语，双列书单"
         case .forYou: return "每本书一张卡：推荐理由 + 关闭按钮"
+        case .editorial: return "大封面主推 + 横向精选书架"
+        case .compactRow: return "紧凑封面横向书架"
+        case .bookCarousel: return "横向滑动的大封面书单"
+        case .asymmetricShelf: return "一张主推卡 + 多张小封面"
+        case .chart: return "纵向热读榜单，展示序号与简介"
+        case .genreStack: return "多个发现分类依次展示为书架"
         }
     }
 
@@ -50,6 +74,12 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .newBookRank: return "chart.bar.doc.horizontal"
         case .categoryFeed: return "rectangle.grid.2x2"
         case .forYou: return "heart.text.square"
+        case .editorial: return "rectangle.inset.filled"
+        case .compactRow: return "rectangle.compress.vertical"
+        case .bookCarousel: return "rectangle.3.group"
+        case .asymmetricShelf: return "rectangle.split.2x2"
+        case .chart: return "chart.bar.xaxis"
+        case .genreStack: return "square.stack.3d.up"
         }
     }
 
@@ -57,14 +87,15 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
     var supportsTabs: Bool {
         switch self {
         case .rankColumns, .newBookRank, .categoryFeed: return true
-        case .bestseller, .coverGrid, .forYou: return false
+        case .bestseller, .coverGrid, .forYou, .editorial, .compactRow,
+             .bookCarousel, .asymmetricShelf, .chart, .genreStack: return false
         }
     }
 
     /// 这种版式会显示副标题（推荐语）。
     var usesSubtitle: Bool {
         switch self {
-        case .newBookRank, .categoryFeed, .forYou: return true
+        case .newBookRank, .categoryFeed, .forYou, .editorial, .asymmetricShelf: return true
         default: return false
         }
     }
@@ -76,6 +107,11 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .rankColumns, .newBookRank: return 10
         case .categoryFeed: return 6
         case .forYou: return 4
+        case .editorial: return 6
+        case .compactRow, .bookCarousel: return 8
+        case .asymmetricShelf: return 5
+        case .chart: return 10
+        case .genreStack: return 8
         }
     }
 
@@ -85,6 +121,8 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .newBookRank: return "霸榜好书销量高"
         case .categoryFeed: return "根据你感兴趣的分类推荐"
         case .forYou: return "按你的口味推荐"
+        case .editorial: return "编辑精选"
+        case .asymmetricShelf: return "本周精选推荐"
         default: return nil
         }
     }
@@ -98,6 +136,24 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
     /// 按书源分类名猜一个合适的版式（「全部添加」时用）。
     static func suggested(forCategory title: String) -> ExploreLayout {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.contains("题材分组") || name.contains("分类书架") || name.contains("分组书架") {
+            return .genreStack
+        }
+        if name.contains("编辑精选") || name.contains("主编推荐") {
+            return .editorial
+        }
+        if name.contains("主推书单") || name.contains("主推推荐") {
+            return .asymmetricShelf
+        }
+        if name.contains("热读榜") || name.contains("人气排行") {
+            return .chart
+        }
+        if name.contains("横向书单") || name.contains("轮播书单") {
+            return .bookCarousel
+        }
+        if name.contains("紧凑书架") || name.contains("小封面书架") {
+            return .compactRow
+        }
         if name.contains("猜你") || name.contains("喜欢") || name.contains("为你") {
             return .forYou
         }
@@ -150,8 +206,8 @@ struct ExploreCategory: Codable, Hashable, Identifiable {
 
 /// 「探索」页的一张板块卡片。
 ///
-/// 一张卡 = 一个或多个书源发现分类 + 一种版式。带标签的版式把 `categories`
-/// 的第 2 个起显示成顶部标签；其它版式只用第一个分类。
+/// 一张卡 = 一个或多个书源发现分类 + 一种版式。标签版式用分类切换；`genreStack`
+/// 将每个分类独立显示为书架；其它版式使用第一个分类。
 struct ExploreBoard: Codable, Hashable, Identifiable {
     var id: String
     /// 自定义标题；留空时跟随第一个分类名。
@@ -193,7 +249,9 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
         let custom = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { return custom }
         // 新书榜的分类是筛选胶囊（第一个常是「全部」），标题不该跟着第一个分类走。
-        if layout == .newBookRank { return layout.title }
+        if layout == .newBookRank || layout == .editorial || layout == .chart || layout == .genreStack {
+            return layout.title
+        }
         if let first = categories.first, !first.title.isEmpty { return first.title }
         return layout.title
     }

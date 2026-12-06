@@ -14,8 +14,17 @@ enum ExploreBoardRegression {
         check(ExploreLayout.suggested(forCategory: "新书榜") == .newBookRank, "探索：新书→新书榜")
         check(ExploreLayout.suggested(forCategory: "猜你喜欢") == .forYou, "探索：猜你→猜你喜欢")
         check(ExploreLayout.suggested(forCategory: "轻小说") == .categoryFeed, "探索：普通分类→分类推荐")
+        check(ExploreLayout.suggested(forCategory: "题材分组") == .genreStack, "探索：题材分组名称建议分组书架")
+        check(ExploreLayout.suggested(forCategory: "编辑精选") == .editorial, "探索：编辑精选名称建议主推版式")
+        check(ExploreLayout.allCases.count == 12, "探索：十二种模块版式可选")
+        check(ExploreLayout.normalized("genreStack") == .genreStack, "探索：题材分组布局解码")
+        check(ExploreLayout.normalized("editorial") == .editorial, "探索：编辑精选布局解码")
         check(ExploreLayout.rankColumns.supportsTabs && !ExploreLayout.bestseller.supportsTabs,
-              "探索：只有榜单/新书/分类推荐走顶部标签")
+              "探索：榜单/新书/分类推荐走顶部标签")
+        check(!ExploreLayout.genreStack.supportsTabs && ExploreLayout.genreStack.defaultCount == 8,
+              "探索：题材分组使用独立分类书架")
+        check(ExploreLayout.editorial.usesSubtitle && ExploreLayout.chart.defaultCount == 10,
+              "探索：精选模块副标题与榜单默认数量")
 
         // 2. 标题与副标题
         let rank = ExploreCategory(sourceURL: "https://s.invalid", url: "/rank", title: "穿越榜")
@@ -29,6 +38,8 @@ enum ExploreBoardRegression {
         let allCategory = ExploreCategory(sourceURL: "https://s.invalid", url: "/all", title: "全部")
         check(ExploreBoard(layout: .newBookRank, categories: [allCategory]).displayTitle == "新书榜",
               "探索：新书榜默认标题不吃「全部」分类名")
+        check(ExploreBoard(layout: .genreStack, categories: [rank, second]).displayTitle == "题材分组",
+              "探索：题材分组默认标题独立于首分类")
         check(board.categories.count == 2 && board.visibleCategories.count == 2, "探索：分类列表")
         check(ExploreBoard(layout: .newBookRank).displaySubtitle == "霸榜好书销量高", "探索：新书榜默认副标题")
         var sub = ExploreBoard(layout: .newBookRank, categories: [rank])

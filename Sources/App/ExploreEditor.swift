@@ -38,13 +38,13 @@ struct ExploreBoardEditor: View {
                 } header: {
                     Text("版式")
                 } footer: {
-                    Text("带顶部标签的版式会把「分类」里的第 2 个起显示成标签；其它版式只用第一个分类。")
+                    Text("标签版式用分类切换；「题材分组」会为每个分类各建一个横向书架；其它版式使用第一个分类。")
                         .appFont(.caption)
                 }
 
                 Section {
-                    ForEach(draft.categories) { category in
-                        categoryRow(category)
+                    ForEach(Array(draft.categories.enumerated()), id: \.element.id) { index, category in
+                        categoryRow(category, at: index)
                     }
                     .onDelete { draft.categories.remove(atOffsets: $0) }
                     Button {
@@ -57,7 +57,7 @@ struct ExploreBoardEditor: View {
                 } header: {
                     Text("分类")
                 } footer: {
-                    Text(draft.categories.isEmpty ? "至少选一个书源发现分类。" : "左滑删除；第一个分类是卡片主内容。")
+                    Text(draft.categories.isEmpty ? "至少选一个书源发现分类。" : "上下箭头调整顺序，左滑删除；第一个分类是主内容。")
                         .appFont(.caption)
                 }
 
@@ -149,7 +149,7 @@ struct ExploreBoardEditor: View {
         .accessibilityIdentifier("explore.editor.layout.\(layout.rawValue)")
     }
 
-    private func categoryRow(_ category: ExploreCategory) -> some View {
+    private func categoryRow(_ category: ExploreCategory, at index: Int) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(category.title)
@@ -162,6 +162,26 @@ struct ExploreBoardEditor: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
+            Button {
+                moveCategory(from: index, by: -1)
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(index == 0)
+            .accessibilityLabel("将\(category.title)上移")
+            Button {
+                moveCategory(from: index, by: 1)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.secondary)
+            }
+            .buttonStyle(.plain)
+            .disabled(index >= draft.categories.count - 1)
+            .accessibilityLabel("将\(category.title)下移")
             if draft.categories.first?.id == category.id {
                 Text("主")
                     .appFont(.system(size: 10, weight: .semibold))
@@ -171,6 +191,13 @@ struct ExploreBoardEditor: View {
                     .background { Capsule().fill(palette.selection.opacity(0.55)) }
             }
         }
+    }
+
+    private func moveCategory(from index: Int, by offset: Int) {
+        let target = index + offset
+        guard draft.categories.indices.contains(index), draft.categories.indices.contains(target) else { return }
+        let category = draft.categories.remove(at: index)
+        draft.categories.insert(category, at: target)
     }
 
     /// 换版式时，数量如果还是旧版式的默认值，就跟着换成新版式的默认值。
