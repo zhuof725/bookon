@@ -40,6 +40,11 @@ enum MangaImageDiskCache {
         return data
     }
 
+    static func hasData(for url: String) -> Bool {
+        let values = try? fileURL(for: url).resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+        return values?.isRegularFile == true && (values?.fileSize ?? 0) > 0
+    }
+
     static func store(_ data: Data, for url: String) {
         guard !data.isEmpty, data.count <= maxImageBytes else { return }
         let fm = FileManager.default

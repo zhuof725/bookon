@@ -117,7 +117,7 @@ struct ExploreTopicContent<Tail: View>: View {
 
     private func stackCTA(_ book: Book) -> some View {
         NavigationLink {
-            BookDetailView(book: book)
+            BookDetailView(book: book, categoryBooks: books)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "book.fill")
@@ -142,7 +142,7 @@ struct ExploreTopicContent<Tail: View>: View {
     private func stackRow(_ book: Book, width: CGFloat) -> some View {
         let cover = ExploreReferenceCover.Size(width: 58, height: 89, radius: 4, shadow: 0.19, blur: 7, y: 5)
         return NavigationLink {
-            BookDetailView(book: book)
+            BookDetailView(book: book, categoryBooks: books)
         } label: {
             HStack(spacing: 14) {
                 ExploreReferenceCover(book: book, size: cover)
@@ -228,7 +228,7 @@ struct ExploreTopicContent<Tail: View>: View {
         return LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
             ForEach(items) { book in
                 NavigationLink {
-                    BookDetailView(book: book)
+                    BookDetailView(book: book, categoryBooks: books)
                 } label: {
                     VStack(alignment: .leading, spacing: 10) {
                         ExploreReferenceCover(book: book, size: .init(

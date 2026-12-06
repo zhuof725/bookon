@@ -16,6 +16,10 @@ struct BookDetailView: View {
     @State private var showingIntroEditor = false
     @State private var showingMore = false
     @State private var confirmingRemoval = false
+    @State private var showingMangaCache = false
+    @State private var requestedChapter: Int?
+    @State private var relatedBook: Book?
+    var categoryBooks: [Book] = []
     /// 书源没声明类型时，从正文识别出的阅读模式（文本/漫画/音频）。
     @State private var detectedKind: BookKind?
     /// 正在抓正文探测（「类型」栏显示「识别中…」）。
@@ -25,15 +29,23 @@ struct BookDetailView: View {
         store.isOnShelf(book)
     }
 
-    /// 「类型」栏：手动设置 → 书源声明的类型 → 正文识别（+缓存）→ 识别中。
+    /// 不等目录返回就能按已知的书源、书籍信息和手动设置选中对应布局。
+    private var detailKind: BookKind? {
+        if store.isLocal(book) { return .local }
+        if let saved = BookKindStore.saved(bookUrl: book.bookUrl) { return saved }
+        return detectedKind ?? BookKind.infer(source: store.source(for: book.origin), book: book)
+    }
+
     private var sourceTypeLabel: String {
-        if store.isLocal(book) { return BookKind.local.label }
-        if let saved = BookKindStore.saved(bookUrl: book.bookUrl) { return saved.label }
-        if let declared = BookKind.from(sourceType: store.source(for: book.origin)?.bookSourceType) {
-            return declared.label
-        }
-        if detectingKind { return "识别中…" }
-        return detectedKind?.label ?? "文本"
+        detailKind?.label ?? (detectingKind ? "识别中…" : BookKind.text.label)
+    }
+
+    private var similarBooks: [Book] {
+        let sameCategory = categoryBooks.contains { $0.id == book.id && $0.origin == book.origin }
+            ? categoryBooks : []
+        return BookDetailSuggestions.similar(to: book, categoryBooks: sameCategory,
+                                              shelf: store.books,
+                                              excluding: Set((book.relatedWorks ?? []).map(\.id)))
     }
 
     /// 手动改类型：写缓存，阅读器下次打开就按这个类型走（音频=书源音频/音色）。
@@ -107,20 +119,33 @@ struct BookDetailView: View {
     var body: some View {
         BookDetailScreen(book: current, onShelf: onCurrentShelf,
             category: BookDetailMetadata.category(for: book), chapters: chapters,
-            loading: loading, message: message, sourceType: sourceTypeLabel,
-            onTypeChange: { kind in changeKind(kind) },
-            sourceUpstream: BookUpstream.name(for: book, toc: store.cachedToc(book)),
+            loading: loading, message: message, sourceType: sourceTypeLabel, isManga: detailKind == .image,
+            onTypeChange: store.isLocal(book) ? nil : { changeKind($0) },
+            sourceUpstream: BookUpstream.name(for: book, toc: chapters), similarBooks: similarBooks,
             onBack: { dismiss() }, onMore: { showingMore = true },
-            onRead: { showingReader = true }, onCategory: { showingCategory = true },
+            onRead: { requestedChapter = nil; showingReader = true }, onCategory: { showingCategory = true },
             onSource: { showingSources = true },
             onShelfAction: {
                 if store.isOnShelf(book) { confirmingRemoval = true }
                 else { store.addToShelf(book) }
             },
-            onEditIntro: { if store.isLocal(book) { showingIntroEditor = true } }, onTOC: { showingTOC = true })
+            onEditIntro: { if store.isLocal(book) { showingIntroEditor = true } }, onTOC: { showingTOC = true },
+            onOpenChapter: { requestedChapter = $0.index; showingReader = true },
+            onOpenRelated: { relatedBook = $0 },
+            onDownload: detailKind == .image && store.source(for: book.origin) != nil ? { showingMangaCache = true } : nil)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .navigationDestination(isPresented: $showingReader) { ReaderView(book: current) }
+        .navigationDestination(isPresented: $showingReader) {
+            ReaderView(book: current, requestedChapter: requestedChapter)
+        }
+        .navigationDestination(item: $relatedBook) { related in
+            BookDetailView(book: related, categoryBooks: categoryBooks)
+        }
+        .sheet(isPresented: $showingMangaCache) {
+            if let source = store.source(for: book.origin) {
+                BookDetailMangaCache(book: current, source: source, chapters: chapters, loading: loading)
+            }
+        }
         .sheet(isPresented: $showingCategory) {
             NavigationStack {
                 List {

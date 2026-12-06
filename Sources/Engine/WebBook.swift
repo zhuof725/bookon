@@ -119,7 +119,8 @@ enum WebBook {
         var b = Book(bookUrl: url, name: "", origin: source.bookSourceUrl)
         b.originName = source.bookSourceName
         let infoContext = listContext.forkForBook(b)
-        let parsed = parseBookInfo(source: source, book: b, body: body, url: url, context: infoContext)
+        let parsed = parseBookInfoResult(source: source, book: b, body: body, url: url,
+                                         context: infoContext, includeRelatedWorks: false).book
         // 详情解析会把 tocUrl 兜底成当前页；这里只需要一条搜索结果。
         return parsed.name.isEmpty ? [] : [parsed]
     }
@@ -182,7 +183,11 @@ enum WebBook {
 
     // MARK: Book info
     static func bookInfo(source: BookSource, book: Book, session: URLSession = .shared) async throws -> Book {
-        guard source.ruleBookInfo != nil else { return book }
+        guard source.ruleBookInfo != nil else {
+            var b = book
+            b.relatedWorks = nil
+            return b
+        }
         let context = RuleContext(source: source, book: book)
         let request = AnalyzeUrl(rawUrl: book.bookUrl, baseUrl: source.bookSourceUrl, sourceHeader: source.header, context: context, jsLib: source.jsLib)
         let canRefresh = BookInfoRequestRefresh.canRefresh(source: source, book: book, request: request)
@@ -273,8 +278,9 @@ enum WebBook {
     }
 
     private static func parseBookInfoResult(source: BookSource, book: Book, body: String, url: String,
-                                             context: RuleContext) -> (book: Book, name: String, author: String) {
+                                            context: RuleContext, includeRelatedWorks: Bool = true) -> (book: Book, name: String, author: String) {
         var b = book
+        b.relatedWorks = nil
         guard let rule = source.ruleBookInfo else { return (b, "", "") }
         let ar = AnalyzeRule(content: body, baseUrl: url, jsLib: source.jsLib, context: context)
         var root: Any? = nil
@@ -338,7 +344,60 @@ enum WebBook {
             b.tocUrl = AnalyzeUrl.absolute(toc, base: url)
         }
         context.book = b
+        if includeRelatedWorks {
+            b.relatedWorks = parseRelatedWorks(rule.relatedWorks, ar: ar, root: root, bookUrl: b.bookUrl)
+            context.book = b
+        }
         return (b, n, a)
+    }
+
+    private static func parseRelatedWorks(_ rule: BookRelatedWorksRule?, ar: AnalyzeRule,
+                                          root: Any?, bookUrl: String) -> [BookRelatedWork]? {
+        guard let rule, let list = rule.list?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !list.isEmpty, let nameRule = rule.name, !nameRule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let urlRule = rule.bookUrl, !urlRule.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let base = ar.baseUrl
+        var seen = Set([bookUrl, base].compactMap { relatedLink($0, base: base)?.key })
+        var works: [BookRelatedWork] = []
+        for item in ar.getElements(list, from: root) {
+            let name = ar.getString(nameRule, from: item)
+            guard !name.isEmpty,
+                  let link = relatedLink(ar.getString(urlRule, from: item), base: base),
+                  seen.insert(link.key).inserted else { continue }
+            let cover = relatedLink(ar.getCoverString(rule.coverUrl, from: item), base: base)?.url
+            works.append(BookRelatedWork(bookUrl: link.url, name: name,
+                                        author: nilIfEmpty(ar.getString(rule.author, from: item)),
+                                        kind: nilIfEmpty(ar.getStringList(rule.kind, from: item).joined(separator: ",")),
+                                        coverUrl: cover, note: nilIfEmpty(ar.getString(rule.note, from: item))))
+            if works.count == 12 { break }
+        }
+        return works.isEmpty ? nil : works
+    }
+
+    /// Keep the configured request (including options), but ignore HTTP fragments for identity.
+    private static func relatedLink(_ raw: String, base: String) -> (url: String, key: String)? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let options = value.range(of: ",\\s*\\{", options: .regularExpression)
+        let address = String(value[..<(options?.lowerBound ?? value.endIndex)])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !["", "null", "undefined"].contains(address.lowercased()),
+              address.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        let suffix = options.map { String(value[$0.lowerBound...]) } ?? ""
+        let resolved = AnalyzeUrl.absolute(address, base: base)
+        guard var components = URLComponents(string: resolved), let scheme = components.scheme?.lowercased() else { return nil }
+        if resolved.hasPrefix("data:") {
+            // Source engines use data: URLs with optional metadata suffixes as book IDs.
+            guard !components.path.isEmpty else { return nil }
+            return (resolved + suffix, resolved + suffix)
+        }
+        guard ["http", "https"].contains(scheme), let host = components.host?.lowercased(), !host.isEmpty else { return nil }
+        components.scheme = scheme
+        components.host = host
+        components.fragment = nil
+        if (scheme == "https" && components.port == 443) || (scheme == "http" && components.port == 80) { components.port = nil }
+        if components.path.isEmpty { components.path = "/" }
+        guard let key = components.string else { return nil }
+        return (resolved + suffix, key + suffix)
     }
 
     // MARK: TOC
