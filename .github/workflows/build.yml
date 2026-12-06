@@ -10,6 +10,11 @@ on:
       - 'data/**'
       - '**.md'
   workflow_dispatch:
+    inputs:
+      draft_delivery:
+        description: 将 IPA 暂存到私有仓库的 Release 草稿（不发布）
+        type: boolean
+        default: false
 
 # 同一分支连续推送时，只保留最后一次构建（tag 构建不互相取消）。
 concurrency:
@@ -65,14 +70,44 @@ jobs:
           zip -qr BookOn-unsigned.ipa Payload
           ls -la BookOn-unsigned.ipa
 
+      - name: Stage IPA in an unpublished draft
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.draft_delivery }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')" == private ]]
+          tag="ipa-delivery-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          release_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f "tag_name=$tag" -f "target_commitish=$GITHUB_SHA" \
+            -f "name=临时 IPA · $GITHUB_RUN_ID" \
+            -f "body=仅作安装包传输。源提交：$GITHUB_SHA" -F draft=true --jq '.id')
+          [[ "$release_id" =~ ^[0-9]+$ ]]
+          trap 'gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$release_id" >/dev/null || true' EXIT
+          file=BookOn-unsigned.ipa
+          size=$(wc -c < "$file" | tr -d ' ')
+          reply="$RUNNER_TEMP/bookon-draft-asset.json"
+          curl -fsS --max-time 120 -H "Authorization: Bearer $GH_TOKEN" \
+            -H 'Accept: application/vnd.github+json' -H 'Content-Type: application/octet-stream' \
+            --data-binary "@$file" -o "$reply" \
+            "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets?name=$file"
+          jq -e --arg name "$file" --argjson size "$size" \
+            '.name == $name and .state == "uploaded" and .size == $size' "$reply" >/dev/null
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id" --jq '.draft')" == true ]]
+          printf 'IPA_DRAFT_ID=%s\n' "$release_id"
+          printf 'IPA_SHA256=%s\n' "$(shasum -a 256 "$file" | cut -d ' ' -f 1)"
+          trap - EXIT
+
       - name: Upload artifact
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.draft_delivery) }}
         uses: actions/upload-artifact@v4
         with:
           name: BookOn-unsigned-ipa
           path: BookOn-unsigned.ipa
 
       - name: Upload build log
-        if: always()
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.draft_delivery) }}
         uses: actions/upload-artifact@v4
         with:
           name: build-log
