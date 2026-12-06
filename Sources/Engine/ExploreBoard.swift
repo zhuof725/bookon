@@ -1,44 +1,11 @@
 import Foundation
 
-/// 「探索」页的板块版式：十二种参考版式，各对应一种把 `[Book]` 排成卡片的方式。
-///
-/// 纯枚举 + 纯函数放在 Engine，SourceTest 可以离线回归；真正的视图在 App 层。
+/// 探索页只提供六种白鸟社风格模块；纯数据逻辑可离线回归。
 enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
-    /// 畅销精选：大封面列表，书名 + 简介 + 分类字数 + 标签。
-    case bestseller
-    /// 品质好书：四列封面，书名 + 分类。
-    case coverGrid
-    /// 双列榜单：顶部标签切换分类，下面是双列排名。
-    case rankColumns
-    /// 新书榜：标题旁副标题，顶部筛选胶囊，带封面与徽标的双列榜单。
-    case newBookRank
-    /// 分类推荐：顶部标签 + 一句推荐语 + 双列书单。
-    case categoryFeed
-    /// 猜你喜欢：每本书一张卡，推荐理由 + 关闭按钮。
-    case forYou
-    /// 编辑精选：大封面主推 + 横向精选书架。
-    case editorial
-    /// 紧凑书架：小封面横向浏览。
-    case compactRow
-    /// 横向书单：大封面卡片横向滑动。
-    case bookCarousel
-    /// 主推 + 侧列：一张大卡搭配多张小卡。
-    case asymmetricShelf
-    /// 热读榜：纵向编号列表。
-    case chart
-    /// 题材分组：多个发现分类各自形成横向书架。
-    case genreStack
-
+    case editorial, compactRow, bookCarousel, asymmetricShelf, chart, genreStack
     var id: String { rawValue }
-
     var title: String {
         switch self {
-        case .bestseller: return "畅销精选"
-        case .coverGrid: return "品质好书"
-        case .rankColumns: return "双列榜单"
-        case .newBookRank: return "新书榜"
-        case .categoryFeed: return "分类推荐"
-        case .forYou: return "猜你喜欢"
         case .editorial: return "编辑精选"
         case .compactRow: return "紧凑书架"
         case .bookCarousel: return "横向书单"
@@ -47,33 +14,18 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .genreStack: return "题材分组"
         }
     }
-
     var detail: String {
         switch self {
-        case .bestseller: return "大封面列表：书名、简介、分类字数与标签"
-        case .coverGrid: return "四列封面，书名 + 分类"
-        case .rankColumns: return "顶部标签切换分类，双列排名"
-        case .newBookRank: return "顶部筛选胶囊，带封面与徽标的双列榜单"
-        case .categoryFeed: return "顶部标签，一句推荐语，双列书单"
-        case .forYou: return "每本书一张卡：推荐理由 + 关闭按钮"
         case .editorial: return "大封面主推 + 横向精选书架"
         case .compactRow: return "紧凑封面横向书架"
         case .bookCarousel: return "横向滑动的大封面书单"
-        case .asymmetricShelf: return "一张主推卡 + 多张小封面"
-        case .chart: return "纵向热读榜单，展示序号与简介"
+        case .asymmetricShelf: return "一张主推卡 + 下方双列精选"
+        case .chart: return "纵向编号榜单，展示封面与简介"
         case .genreStack: return "多个发现分类依次展示为书架"
         }
     }
-
-    /// 设置页里的图标名（SF Symbol）。
     var symbol: String {
         switch self {
-        case .bestseller: return "list.bullet.rectangle"
-        case .coverGrid: return "square.grid.2x2"
-        case .rankColumns: return "list.number"
-        case .newBookRank: return "chart.bar.doc.horizontal"
-        case .categoryFeed: return "rectangle.grid.2x2"
-        case .forYou: return "heart.text.square"
         case .editorial: return "rectangle.inset.filled"
         case .compactRow: return "rectangle.compress.vertical"
         case .bookCarousel: return "rectangle.3.group"
@@ -82,94 +34,44 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .genreStack: return "square.stack.3d.up"
         }
     }
-
-    /// 这种版式把多个分类显示成顶部标签 / 筛选胶囊。
-    var supportsTabs: Bool {
-        switch self {
-        case .rankColumns, .newBookRank, .categoryFeed: return true
-        case .bestseller, .coverGrid, .forYou, .editorial, .compactRow,
-             .bookCarousel, .asymmetricShelf, .chart, .genreStack: return false
-        }
-    }
-
-    /// 这种版式会显示副标题（推荐语）。
-    var usesSubtitle: Bool {
-        switch self {
-        case .newBookRank, .categoryFeed, .forYou, .editorial, .asymmetricShelf: return true
-        default: return false
-        }
-    }
-
+    var usesSubtitle: Bool { self == .editorial || self == .asymmetricShelf }
     var defaultCount: Int {
         switch self {
-        case .bestseller: return 3
-        case .coverGrid: return 4
-        case .rankColumns, .newBookRank: return 10
-        case .categoryFeed: return 6
-        case .forYou: return 4
         case .editorial: return 6
-        case .compactRow, .bookCarousel: return 8
+        case .compactRow, .bookCarousel, .genreStack: return 8
         case .asymmetricShelf: return 5
         case .chart: return 10
-        case .genreStack: return 8
         }
     }
-
-    /// 默认副标题（用户没填时显示）；nil 表示这种版式不需要副标题。
     var placeholderSubtitle: String? {
         switch self {
-        case .newBookRank: return "霸榜好书销量高"
-        case .categoryFeed: return "根据你感兴趣的分类推荐"
-        case .forYou: return "按你的口味推荐"
         case .editorial: return "编辑精选"
         case .asymmetricShelf: return "本周精选推荐"
         default: return nil
         }
     }
 
-    /// 解码容错：未知版式回落到畅销精选，不让一条坏配置拖垮整页。
-    static func normalized(_ raw: String?) -> ExploreLayout {
-        guard let raw, !raw.isEmpty else { return .bestseller }
-        return ExploreLayout(rawValue: raw) ?? .bestseller
+    /// 保留已有版式；旧标签式板块有多分类时改成题材分组，避免只剩首分类可见。
+    static func normalized(_ raw: String?, categoryCount: Int = 0) -> ExploreLayout {
+        guard let raw else { return .editorial }
+        if let layout = ExploreLayout(rawValue: raw) { return layout }
+        switch raw {
+        case "coverGrid": return .compactRow
+        case "rankColumns", "newBookRank": return categoryCount > 1 ? .genreStack : .chart
+        case "categoryFeed": return categoryCount > 1 ? .genreStack : .bookCarousel
+        default: return .editorial  // 旧畅销精选、手动创建的猜你喜欢，以及未知版式
+        }
     }
 
-    /// 按书源分类名猜一个合适的版式（「全部添加」时用）。
+    /// 根据书源分类名选择展示方式，不调用 AI 服务。
     static func suggested(forCategory title: String) -> ExploreLayout {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if name.contains("题材分组") || name.contains("分类书架") || name.contains("分组书架") {
-            return .genreStack
-        }
-        if name.contains("编辑精选") || name.contains("主编推荐") {
-            return .editorial
-        }
-        if name.contains("主推书单") || name.contains("主推推荐") {
-            return .asymmetricShelf
-        }
-        if name.contains("热读榜") || name.contains("人气排行") {
-            return .chart
-        }
-        if name.contains("横向书单") || name.contains("轮播书单") {
-            return .bookCarousel
-        }
-        if name.contains("紧凑书架") || name.contains("小封面书架") {
-            return .compactRow
-        }
-        if name.contains("猜你") || name.contains("喜欢") || name.contains("为你") {
-            return .forYou
-        }
-        if name.contains("新书") || name.contains("新作") || name.contains("潜力") {
-            return .newBookRank
-        }
-        if name.contains("畅销") || name.contains("热销") || name.contains("精选") || name.contains("口碑") {
-            return .bestseller
-        }
-        if name.contains("榜") || name.contains("排行") || name.contains("排名") || name.contains("风云") {
-            return .rankColumns
-        }
-        if name.contains("品质") || name.contains("好评") || name.contains("经典") || name.contains("完本") {
-            return .coverGrid
-        }
-        return .categoryFeed
+        if ["题材分组", "分类书架", "分组书架"].contains(where: { name.contains($0) }) { return .genreStack }
+        if ["主推书单", "主推推荐"].contains(where: { name.contains($0) }) { return .asymmetricShelf }
+        if ["榜", "排行", "排名"].contains(where: { name.contains($0) }) { return .chart }
+        if ["横向书单", "轮播书单", "新书", "新作"].contains(where: { name.contains($0) }) { return .bookCarousel }
+        if ["主编推荐", "精选", "畅销"].contains(where: { name.contains($0) }) { return .editorial }
+        return .compactRow
     }
 }
 
@@ -204,36 +106,27 @@ struct ExploreCategory: Codable, Hashable, Identifiable {
     }
 }
 
-/// 「探索」页的一张板块卡片。
-///
-/// 一张卡 = 一个或多个书源发现分类 + 一种版式。标签版式用分类切换；`genreStack`
-/// 将每个分类独立显示为书架；其它版式使用第一个分类。
+/// 一张探索模块卡片。题材分组逐类展示，其他版式使用第一个有效分类。
 struct ExploreBoard: Codable, Hashable, Identifiable {
     var id: String
-    /// 自定义标题；留空时跟随第一个分类名。
+    /// 自定义标题；留空使用默认标题。
     var title: String
-    /// 副标题 / 推荐语；留空时用版式的默认文案。
+    /// 可手动填写的副标题。
     var subtitle: String
     var layout: ExploreLayout
     var categories: [ExploreCategory]
     /// 展示数量（不是全部书单的数量，「更多」里是完整列表）。
     var count: Int
-    /// 兜底标签：书本身没有 AI 写入的标签时，用这些标签显示。
+    /// 卡片展示用的自定义标签。
     var tags: [String]
-    /// 「猜你喜欢」里点 × 隐藏掉的书。
-    var hiddenBookURLs: [String]
-    /// 直接挂在板块上的书（AI 推荐用）；非空时忽略分类。
-    var pinnedBooks: [Book]?
 
     init(id: String = UUID().uuidString,
          title: String = "",
          subtitle: String = "",
-         layout: ExploreLayout = .bestseller,
+         layout: ExploreLayout = .editorial,
          categories: [ExploreCategory] = [],
          count: Int? = nil,
-         tags: [String] = [],
-         hiddenBookURLs: [String] = [],
-         pinnedBooks: [Book]? = nil) {
+         tags: [String] = []) {
         self.id = id
         self.title = title
         self.subtitle = subtitle
@@ -241,18 +134,15 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
         self.categories = categories
         self.count = min(max(count ?? layout.defaultCount, 1), 30)
         self.tags = tags
-        self.hiddenBookURLs = hiddenBookURLs
-        self.pinnedBooks = pinnedBooks
     }
 
     var displayTitle: String {
         let custom = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { return custom }
-        // 新书榜的分类是筛选胶囊（第一个常是「全部」），标题不该跟着第一个分类走。
-        if layout == .newBookRank || layout == .editorial || layout == .chart || layout == .genreStack {
+        if layout == .editorial || layout == .chart || layout == .genreStack {
             return layout.title
         }
-        if let first = categories.first, !first.title.isEmpty { return first.title }
+        if let first = visibleCategories.first, !first.title.isEmpty { return first.title }
         return layout.title
     }
 
@@ -268,25 +158,17 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
         categories.filter { !$0.isEmpty }
     }
 
-    /// 「更多」的目标：第一个分类。
+    /// 题材分组用全部有效分类；其他版式只展示首分类。
+    var displayedCategories: [ExploreCategory] {
+        let valid = visibleCategories
+        return layout == .genreStack ? valid : Array(valid.prefix(1))
+    }
+
+    /// 单分类版式的「更多」目标。
     var moreCategory: ExploreCategory? { visibleCategories.first }
 
-    func visibleBooks(_ books: [Book]) -> [Book] {
-        guard !hiddenBookURLs.isEmpty else { return books }
-        let hidden = Set(hiddenBookURLs)
-        return books.filter { !hidden.contains($0.bookUrl) }
-    }
-
-    func hiding(bookURL: String) -> ExploreBoard {
-        var copy = self
-        if !copy.hiddenBookURLs.contains(bookURL) {
-            copy.hiddenBookURLs.append(bookURL)
-        }
-        return copy
-    }
-
     private enum CodingKeys: String, CodingKey {
-        case id, title, subtitle, layout, categories, count, tags, hiddenBookURLs
+        case id, title, subtitle, layout, categories, count, tags
     }
 
     init(from decoder: Decoder) throws {
@@ -294,12 +176,13 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
         id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
         title = (try? c.decode(String.self, forKey: .title)) ?? ""
         subtitle = (try? c.decode(String.self, forKey: .subtitle)) ?? ""
-        layout = ExploreLayout.normalized(try? c.decode(String.self, forKey: .layout))
-        categories = (try? c.decode([ExploreCategory].self, forKey: .categories)) ?? []
+        let decodedCategories = (try? c.decode([ExploreCategory].self, forKey: .categories)) ?? []
+        categories = decodedCategories
+        layout = ExploreLayout.normalized(try? c.decode(String.self, forKey: .layout),
+                                          categoryCount: decodedCategories.filter { !$0.isEmpty }.count)
         let stored = (try? c.decode(Int.self, forKey: .count)) ?? layout.defaultCount
         count = min(max(stored, 1), 30)
         tags = (try? c.decode([String].self, forKey: .tags)) ?? []
-        hiddenBookURLs = (try? c.decode([String].self, forKey: .hiddenBookURLs)) ?? []
     }
 }
 
@@ -310,9 +193,12 @@ enum ExploreBoardStore {
     static func load(from defaults: UserDefaults = .standard) -> [ExploreBoard] {
         guard let data = defaults.data(forKey: defaultsKey) else { return [] }
         guard let boards = try? JSONDecoder().decode([ExploreBoard].self, from: data) else { return [] }
-        // 旧版本重复呈现编辑页时可能把同一份草稿（同 id）存了多次；
-        // 读回时修掉重复 id，两张卡才能各显示各的。
-        return uniqueIDs(boards)
+        return migratedBoards(boards)
+    }
+
+    private static func migratedBoards(_ boards: [ExploreBoard]) -> [ExploreBoard] {
+        // 只按旧自动推荐模块的固定 ID 过滤，不影响用户手动创建的模块。
+        return uniqueIDs(boards.filter { $0.id != "ai-for-you" && $0.id != "ai-explore-picks" })
     }
 
     /// 修掉重复 id：同一个 id 的第二张起换成新 UUID。
@@ -337,10 +223,12 @@ enum ExploreBoardStore {
     static func decode(json: String) -> [ExploreBoard]? {
         let text = json.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let data = text.data(using: .utf8) else { return nil }
-        if let boards = try? JSONDecoder().decode([ExploreBoard].self, from: data) {
-            return boards
+        let decoder = JSONDecoder()
+        if let boards = try? decoder.decode([ExploreBoard].self, from: data) {
+            return migratedBoards(boards)
         }
-        return (try? JSONDecoder().decode(ExploreBoardFile.self, from: data))?.boards
+        guard let file = try? decoder.decode(ExploreBoardFile.self, from: data) else { return nil }
+        return migratedBoards(file.boards)
     }
 }
 
