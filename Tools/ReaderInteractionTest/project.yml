@@ -94,8 +94,7 @@ targets:
       - path: ../../Sources/App/BookDetailHero.swift
       - path: ../../Sources/App/BookDetailSections.swift
       - path: ../../Sources/App/BookDetailColors.swift
-      - path: ../../Sources/Engine/BookDetailSuggestions.swift
-      - path: ../../Sources/Engine/SearchRanking.swift
+      - path: ../../Sources/Engine/BookDetailTags.swift
       - path: ../../Sources/App/RichIntroView.swift
       - path: ../../Sources/Engine/BookIntro.swift
       - path: ../../Sources/App/BookshelfScreen.swift

@@ -15,7 +15,7 @@ enum BookDetailSuggestionsRegression {
         let results = BookDetailSuggestions.similar(to: current, categoryBooks: [current, sameTitle, sameSection],
            shelf: [sameSection, unrelated, sharedTag, related], excluding: [related.id])
         check(results.map(\.id) == [sameSection.id, sharedTag.id], "详情同类：按真实专题、书架共同标签排序并去重")
-        check(BookDetailSuggestions.tags(" 奇幻/连载中、奇幻 ") == ["奇幻", "连载中"], "详情标签保留顺序并去重")
+        check(BookDetailTags.parse(" 奇幻/连载中、奇幻 ") == ["奇幻", "连载中"], "详情标签保留顺序并去重")
         check(BookDetailSuggestions.similar(to: unrelated, categoryBooks: [], shelf: [current]).isEmpty,
               "详情同类：不会按连载状态或使用虚构书目凑数")
     }

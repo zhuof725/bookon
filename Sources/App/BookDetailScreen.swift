@@ -48,7 +48,7 @@ struct BookDetailScreen: View {
         return sourceName + " · " + upstream
     }
     private var meta: String? {
-        let tags = BookDetailSuggestions.tags(book.kind)
+        let tags = BookDetailTags.parse(book.kind)
         return tags.isEmpty ? nil : tags.joined(separator: " · ")
     }
     private var introInHero: Bool { isManga && BookIntro.parse(book.intro)?.kind.isRich == false }

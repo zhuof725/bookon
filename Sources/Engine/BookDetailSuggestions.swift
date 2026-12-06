@@ -2,13 +2,6 @@ import Foundation
 
 /// 只使用当前分类和用户已有书架，不发额外请求，不把同名书猜作衍生作品。
 enum BookDetailSuggestions {
-    static func tags(_ raw: String?) -> [String] {
-        var seen = Set<String>()
-        return (raw ?? "").components(separatedBy: CharacterSet(charactersIn: ",，、;；|｜/·\n\r\t"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
-    }
-
     static func similar(to book: Book, categoryBooks: [Book], shelf: [Book], excluding: Set<String> = []) -> [Book] {
         let subject = subjects(book.kind)
         let original = SearchRanking.mergeKey(book)
@@ -36,6 +29,6 @@ enum BookDetailSuggestions {
 
     private static func subjects(_ raw: String?) -> Set<String> {
         let generic: Set<String> = ["连载", "连载中", "已完结", "完结", "更新中", "全本", "免费", "付费", "小说", "漫画", "音频", "有声书", "本地"]
-        return Set(tags(raw).map(SearchRanking.normalize).filter { !$0.isEmpty && !generic.contains($0) })
+        return Set(BookDetailTags.parse(raw).map(SearchRanking.normalize).filter { !$0.isEmpty && !generic.contains($0) })
     }
 }
