@@ -57,17 +57,11 @@ enum CoverDecodeRuntime {
 final class RemoteCoverImageLoader: ObservableObject {
     @Published private(set) var image: UIImage?
     @Published private(set) var failed = false
-    private(set) var sourceURL: URL?
     private var token = UUID()
 
     func load(url: URL, origin: String?, pixelSize: Int) async {
-        guard !Task.isCancelled else { return }
         let id = UUID()
         token = id
-        if sourceURL != url {
-            sourceURL = url
-            image = nil
-        }
         failed = false
         let budget = max(1, min(pixelSize, 1200))
         // 1) 本机缓存：有就直接显示，不碰网络。
@@ -78,7 +72,7 @@ final class RemoteCoverImageLoader: ObservableObject {
         }
         // 2) 重新下载（带书源请求头；解密书源走解密路径）。
         let data = await fetch(url: url, origin: origin)
-        guard !Task.isCancelled, token == id else { return }
+        guard token == id else { return }
         guard let data, let loaded = Self.downsample(data, maxPixel: budget) else {
             failed = true
             return
@@ -130,64 +124,41 @@ struct BookCoverImage: View {
     var pixelSize: Int = 600
     /// 书源地址（Book.origin）；有 coverDecodeJs 时改走解密加载。
     var origin: String? = nil
-    /// Reports the real displayed bitmap, or nil while there is no matching cover.
-    var onImage: ((UIImage?) -> Void)? = nil
     @StateObject private var loader = LocalCoverImageLoader()
     @StateObject private var remote = RemoteCoverImageLoader()
     @Environment(\.scenePhase) private var scenePhase
     @State private var retry = 0
 
-    private struct Request: Equatable {
-        let url: URL?
-        let retry: Int
-    }
+    private var resolvedURL: URL? { url.flatMap { BookCoverLocation.resolve($0) } }
 
-    private struct DisplayedCover: Equatable {
-        let url: URL?
-        let image: UIImage?
-
-        static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.url == rhs.url && lhs.image === rhs.image
-        }
-    }
+    private var requestID: String { "\(resolvedURL?.absoluteString ?? "nil")|\(retry)" }
 
     var body: some View {
-        let resolvedURL = url.flatMap { BookCoverLocation.resolve($0) }
-        let isLocal = resolvedURL?.isFileURL == true
-        let isRemote = ["http", "https"].contains(resolvedURL?.scheme?.lowercased() ?? "")
-        let image: UIImage? = if isLocal, loader.sourceURL == resolvedURL {
-            loader.image
-        } else if isRemote, remote.sourceURL == resolvedURL {
-            remote.image
-        } else { nil }
-        let needsFallback = if isLocal {
-            loader.sourceURL == resolvedURL && loader.didFail
-        } else if isRemote {
-            remote.sourceURL == resolvedURL && remote.failed
-        } else { true }
-        let observedCover: DisplayedCover? = onImage == nil ? nil : DisplayedCover(url: resolvedURL, image: image)
-
         GeometryReader { geometry in
             Group {
-                if let image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else if needsFallback { fallback } else { placeholder }
+                if let resolvedURL, resolvedURL.isFileURL {
+                    if loader.sourceURL == resolvedURL, let image = loader.image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else if loader.sourceURL == resolvedURL, loader.didFail {
+                        fallback
+                    } else { placeholder }
+                } else if let resolvedURL, ["http", "https"].contains(resolvedURL.scheme?.lowercased() ?? "") {
+                    if let image = remote.image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                    } else if remote.failed { fallback } else { placeholder }
+                } else { fallback }
             }
             .frame(width: geometry.size.width, height: geometry.size.height).clipped()
         }
-        .task(id: Request(url: resolvedURL, retry: retry)) {
+        .task(id: requestID) {
             guard let resolvedURL else { return }
-            if isLocal {
+            if resolvedURL.isFileURL {
                 await loader.load(resolvedURL, pixelSize: pixelSize)
-            } else if isRemote {
-                // 先查本机缓存，没有再下载；下载到的封面会落到本机，下次开 VPN/断网也显示得出来。
-                await remote.load(url: resolvedURL, origin: origin, pixelSize: pixelSize)
+                return
             }
-        }
-        // Observe the same URL-validated snapshot used to render, not a task's completion.
-        // A fallback/theme image never feeds the detail palette.
-        .onChange(of: observedCover, initial: true) { _, cover in
-            if let cover { onImage?(cover.image) }
+            guard ["http", "https"].contains(resolvedURL.scheme?.lowercased() ?? "") else { return }
+            // 先查本机缓存，没有再下载；下载到的封面会落到本机，下次开 VPN/断网也显示得出来。
+            await remote.load(url: resolvedURL, origin: origin, pixelSize: pixelSize)
         }
         .onChange(of: scenePhase) { _, phase in if phase == .active { retry += 1 } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in retry += 1 }

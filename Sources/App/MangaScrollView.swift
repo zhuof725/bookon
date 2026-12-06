@@ -68,12 +68,6 @@ final class MangaImageLoader {
             requestHeaders = [:]
             return
         }
-        requestHeaders = Self.headers(for: source)
-        // 换书源后旧的失败标记不该继续挂着。
-        lastFailed.removeAll()
-    }
-
-    private static func headers(for source: BookSource) -> [String: String] {
         var headers = AnalyzeUrl.headerFields(source.header, key: nil, page: 1,
                                               baseUrl: source.bookSourceUrl,
                                               context: RuleContext(source: source),
@@ -81,33 +75,9 @@ final class MangaImageLoader {
         if headers["User-Agent"] == nil, headers["user-agent"] == nil {
             headers["User-Agent"] = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         }
-        return headers
-    }
-
-    /// 详情缓存按自己的书源配置逐页写盘，不重置正在使用的 MangaImageLoader。
-    static func cacheChapterPages(_ urls: [String], source: BookSource) async throws {
-        guard !urls.isEmpty else { throw URLError(.cannotDecodeContentData) }
-        let headers = headers(for: source)
-        var seen = Set<String>()
-        for raw in urls where seen.insert(raw).inserted {
-            try Task.checkCancellation()
-            if raw.lowercased().hasPrefix("data:") {
-                guard let data = DataURIDecode.data(raw), UIImage(data: data) != nil else {
-                    throw URLError(.cannotDecodeContentData)
-                }
-                continue // 图片已包含在落盘正文中。
-            }
-            guard let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-                throw URLError(.unsupportedURL)
-            }
-            let key = url.absoluteString
-            if MangaImageDiskCache.hasData(for: key) { continue }
-            // Use the same header, decoding and image cache as the manga reader.
-            _ = try await fetch(requestURL: url, headers: headers, decodeScript: source.ruleContent?.imageDecode,
-                                decodeSource: source, progress: { _ in }).get()
-            try Task.checkCancellation()
-            guard MangaImageDiskCache.hasData(for: key) else { throw URLError(.cannotWriteToFile) }
-        }
+        requestHeaders = headers
+        // 换书源后旧的失败标记不该继续挂着。
+        lastFailed.removeAll()
     }
 
     /// 屏幕物理宽度；原版 loadManga 的 override(displayMetrics.widthPixels, SIZE_ORIGINAL)。

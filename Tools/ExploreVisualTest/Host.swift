@@ -229,6 +229,5 @@ struct DiscoverCoverImage: View {
 
 struct BookDetailView: View {
     let book: Book
-    var categoryBooks: [Book] = []
     var body: some View { Text(book.name) }
 }

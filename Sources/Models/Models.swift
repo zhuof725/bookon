@@ -29,18 +29,6 @@ struct BookInfoRule: Codable, Hashable {
     var wordCount: String?
     var canReName: String?
     var downloadUrls: String?
-    var relatedWorks: BookRelatedWorksRule?
-}
-
-/// Explicit related works on the detail page; `list` selects the work nodes.
-struct BookRelatedWorksRule: Codable, Hashable {
-    var list: String?
-    var name: String?
-    var author: String?
-    var kind: String?
-    var bookUrl: String?
-    var coverUrl: String?
-    var note: String?
 }
 
 struct TocRule: Codable, Hashable {
@@ -403,22 +391,6 @@ struct Book: Codable, Hashable, Identifiable {
     var durChapterTitle: String?
     var addedAt: Date = Date()
     var lastReadAt: Date = Date()
-    var relatedWorks: [BookRelatedWork]? = nil
-}
-
-struct BookRelatedWork: Codable, Hashable, Identifiable {
-    var id: String { bookUrl }
-    var bookUrl: String
-    var name: String
-    var author: String?
-    var kind: String?
-    var coverUrl: String?
-    var note: String?
-
-    func asBook(origin: String, originName: String) -> Book {
-        Book(bookUrl: bookUrl, name: name, author: author ?? "", kind: kind,
-             coverUrl: coverUrl, origin: origin, originName: originName)
-    }
 }
 
 struct BookChapter: Codable, Hashable, Identifiable {

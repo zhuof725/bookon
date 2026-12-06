@@ -526,7 +526,7 @@ struct DiscoverBooksView: View {
             } else {
                 ForEach(books) { book in
                     NavigationLink {
-                        BookDetailView(book: book, categoryBooks: books)
+                        BookDetailView(book: book)
                     } label: {
                         BookRow(book: book, subtitle: "来源：\(source.bookSourceName)")
                     }
