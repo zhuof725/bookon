@@ -1,77 +1,95 @@
 import Foundation
 
-/// 「探索」页纯数据部分：版式归一、标题跟随、编解码宽容、字数/标签整理、
-/// 推荐语高亮、板块落盘与 AI 元信息合并。全部离线。
+/// 探索版式、旧数据迁移和模块存储的离线回归。
 enum ExploreBoardRegression {
     static func run(_ check: (Bool, String) -> Void) throws {
-        // 1. 版式
-        check(ExploreLayout.normalized("coverGrid") == .coverGrid, "探索：版式解码")
-        check(ExploreLayout.normalized("fan") == .bestseller, "探索：未知版式回落")
-        check(ExploreLayout.normalized(nil) == .bestseller, "探索：缺版式回落")
-        check(ExploreLayout.suggested(forCategory: "畅销精选") == .bestseller, "探索：畅销→精选列表")
-        check(ExploreLayout.suggested(forCategory: "品质好书") == .coverGrid, "探索：品质→封面网格")
-        check(ExploreLayout.suggested(forCategory: "穿越榜") == .rankColumns, "探索：榜→双列榜单")
-        check(ExploreLayout.suggested(forCategory: "新书榜") == .newBookRank, "探索：新书→新书榜")
-        check(ExploreLayout.suggested(forCategory: "猜你喜欢") == .forYou, "探索：猜你→猜你喜欢")
-        check(ExploreLayout.suggested(forCategory: "轻小说") == .categoryFeed, "探索：普通分类→分类推荐")
-        check(ExploreLayout.suggested(forCategory: "题材分组") == .genreStack, "探索：题材分组名称建议分组书架")
-        check(ExploreLayout.suggested(forCategory: "编辑精选") == .editorial, "探索：编辑精选名称建议主推版式")
-        check(ExploreLayout.allCases.count == 12, "探索：十二种模块版式可选")
-        check(ExploreLayout.normalized("genreStack") == .genreStack, "探索：题材分组布局解码")
-        check(ExploreLayout.normalized("editorial") == .editorial, "探索：编辑精选布局解码")
-        check(ExploreLayout.rankColumns.supportsTabs && !ExploreLayout.bestseller.supportsTabs,
-              "探索：榜单/新书/分类推荐走顶部标签")
-        check(!ExploreLayout.genreStack.supportsTabs && ExploreLayout.genreStack.defaultCount == 8,
-              "探索：题材分组使用独立分类书架")
-        check(ExploreLayout.editorial.usesSubtitle && ExploreLayout.chart.defaultCount == 10,
-              "探索：精选模块副标题与榜单默认数量")
+        let layouts: [ExploreLayout] = [.editorial, .compactRow, .bookCarousel, .asymmetricShelf, .chart, .genreStack]
+        check(ExploreLayout.allCases == layouts, "探索：只提供六种白鸟社风格版式")
+        for layout in layouts {
+            check(ExploreLayout.normalized(layout.rawValue) == layout, "探索：保留已有版式 \(layout.rawValue)")
+        }
 
-        // 2. 标题与副标题
-        let rank = ExploreCategory(sourceURL: "https://s.invalid", url: "/rank", title: "穿越榜")
-        let second = ExploreCategory(sourceURL: "https://s.invalid", url: "/sys", title: "系统流榜")
-        var board = ExploreBoard(layout: .rankColumns, categories: [rank, second], count: 10)
-        check(board.displayTitle == "穿越榜", "探索：标题跟随第一个分类")
-        board.title = "  "
-        check(board.displayTitle == "穿越榜", "探索：空白自定义标题回退分类名")
-        board.title = "  我的榜单  "
-        check(board.displayTitle == "我的榜单", "探索：自定义标题去空白")
-        let allCategory = ExploreCategory(sourceURL: "https://s.invalid", url: "/all", title: "全部")
-        check(ExploreBoard(layout: .newBookRank, categories: [allCategory]).displayTitle == "新书榜",
-              "探索：新书榜默认标题不吃「全部」分类名")
-        check(ExploreBoard(layout: .genreStack, categories: [rank, second]).displayTitle == "题材分组",
-              "探索：题材分组默认标题独立于首分类")
-        check(board.categories.count == 2 && board.visibleCategories.count == 2, "探索：分类列表")
-        check(ExploreBoard(layout: .newBookRank).displaySubtitle == "霸榜好书销量高", "探索：新书榜默认副标题")
-        var sub = ExploreBoard(layout: .newBookRank, categories: [rank])
-        sub.subtitle = "自定义副标题"
-        check(sub.displaySubtitle == "自定义副标题", "探索：自定义副标题优先")
-        check(ExploreBoard(layout: .bestseller).displaySubtitle == nil, "探索：不需要副标题的版式不显示")
+        let oldLayouts: [(String, ExploreLayout)] = [
+            ("bestseller", .editorial), ("coverGrid", .compactRow), ("rankColumns", .chart),
+            ("newBookRank", .chart), ("categoryFeed", .bookCarousel), ("forYou", .editorial)
+        ]
+        for (raw, layout) in oldLayouts {
+            check(ExploreLayout(rawValue: raw) == nil, "探索：旧版式 \(raw) 不再可选")
+            check(ExploreLayout.normalized(raw, categoryCount: 1) == layout, "探索：旧版式 \(raw) 可迁移")
+        }
+        check(ExploreLayout.normalized(nil) == .editorial, "探索：缺失版式回退到编辑精选")
+        check(ExploreLayout.normalized("unknown") == .editorial, "探索：未知版式回退到编辑精选")
 
-        // 3. 编解码
-        let encoded = try JSONEncoder().encode([board])
+        let suggestions: [(String, ExploreLayout)] = [
+            ("编辑精选", .editorial), ("轻小说", .compactRow), ("横向书单", .bookCarousel),
+            ("主推书单", .asymmetricShelf), ("新书榜", .chart), ("题材分组", .genreStack)
+        ]
+        for (name, layout) in suggestions {
+            check(ExploreLayout.suggested(forCategory: name) == layout, "探索：分类 \(name) 匹配新版式")
+        }
+
+        let first = ExploreCategory(sourceURL: "https://s.invalid", url: "/first", title: "穿越榜")
+        let second = ExploreCategory(sourceURL: "https://second.invalid", url: "/second", title: "系统流榜")
+        let empty = ExploreCategory(sourceURL: "https://s.invalid", url: "  ", title: "无效分类")
+        let categories = [first, second]
+        var board = ExploreBoard(id: "custom", layout: .compactRow, categories: categories, count: 10)
+        check(board.displayTitle == first.title, "探索：横向书架默认使用首分类标题")
+        board.title = "  我的书架  "
+        check(board.displayTitle == "我的书架", "探索：自定义标题去首尾空白")
+        check(board.displayedCategories == [first] && board.moreCategory == first, "探索：单分类布局只加载首分类")
+        let grouped = ExploreBoard(layout: .genreStack, categories: [empty, first, second])
+        check(grouped.displayTitle == "题材分组", "探索：分组使用版式标题")
+        check(grouped.displayedCategories == categories && grouped.count == 8, "探索：分组按顺序展示全部有效分类")
+        check(ExploreBoard(layout: .editorial).displaySubtitle == "编辑精选", "探索：编辑精选的默认副标题")
+        check(ExploreBoard(subtitle: "  今日精选  ").displaySubtitle == "今日精选", "探索：手动副标题优先")
+        check(ExploreBoard(layout: .chart).displaySubtitle == nil, "探索：热读榜没有默认副标题")
+
+        let encoded = try JSONEncoder().encode([board, grouped])
         let decoded = try JSONDecoder().decode([ExploreBoard].self, from: encoded)
-        check(decoded == [board], "探索：板块编解码往返一致")
+        check(decoded == [board, grouped], "探索：新配置编解码往返一致")
 
-        // 4. 宽容解码：缺字段 / 未知版式 / 数量越界
+        // 有多个已选分类的旧标签式板块改用题材分组，不能悄悄丢掉其余分类。
         let legacy = """
-        [{"id":"x","layout":"nope","categories":[{"sourceURL":"s","url":"/u","title":"t"}],"count":99}]
-        """.data(using: .utf8)!
-        let lenient = try JSONDecoder().decode([ExploreBoard].self, from: legacy)
-        check(lenient.count == 1 && lenient[0].layout == .bestseller, "探索：未知版式读回畅销精选")
-        check(lenient[0].count == 30, "探索：数量钳制到 30")
-        check(lenient[0].subtitle.isEmpty && lenient[0].tags.isEmpty && lenient[0].hiddenBookURLs.isEmpty,
-              "探索：缺失字段用默认值")
+        [{"id":"old","layout":"rankColumns","title":"用户的榜单","subtitle":"手写副标题","count":99,"tags":["奇幻"],"categories":[
+          {"sourceURL":"https://s.invalid","url":"/first","title":"穿越榜"},
+          {"sourceURL":"https://second.invalid","url":"/second","title":"系统流榜"}
+        ]}]
+        """
+        let migrated = try JSONDecoder().decode([ExploreBoard].self, from: Data(legacy.utf8)).first
+        check(migrated?.layout == .genreStack && migrated?.displayedCategories == categories,
+              "探索：旧多分类模块迁移后保留所有书源与分类顺序")
+        check(migrated?.id == "old" && migrated?.title == "用户的榜单" && migrated?.subtitle == "手写副标题"
+              && migrated?.tags == ["奇幻"] && migrated?.count == 30, "探索：迁移保留手动配置并限制显示数量")
+        let missing = try JSONDecoder().decode(ExploreBoard.self, from: Data("{}".utf8))
+        check(missing.layout == .editorial && missing.count == 6 && missing.categories.isEmpty && missing.tags.isEmpty,
+              "探索：缺失配置字段使用默认值")
 
-        // 5. 猜你喜欢：点 × 后过滤，重复隐藏只记一次
-        let bookA = Book(bookUrl: "b1", name: "一", origin: "o")
-        let bookB = Book(bookUrl: "b2", name: "二", origin: "o")
-        var forYou = board
-        forYou = forYou.hiding(bookURL: "b1")
-        forYou = forYou.hiding(bookURL: "b1")
-        check(forYou.hiddenBookURLs == ["b1"], "探索：重复隐藏只记一次")
-        check(forYou.visibleBooks([bookA, bookB]).map(\.bookUrl) == ["b2"], "探索：隐藏的书不再出现")
+        let suite = "explore.regression.\(UUID().uuidString)"
+        if let defaults = UserDefaults(suiteName: suite) {
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let autoPicks = ExploreBoard(id: "ai-explore-picks", categories: [first])
+            let aiForYou = ExploreBoard(id: "ai-for-you")
+            let manualEmpty = ExploreBoard(id: "manual-empty", title: "为你推荐")
+            ExploreBoardStore.save([autoPicks, board, aiForYou, manualEmpty], to: defaults)
+            check(ExploreBoardStore.load(from: defaults) == [board, manualEmpty],
+                  "探索：只移除旧自动 AI 模块，保留同名手动模块和顺序")
 
-        // 6. 字数与标签
+            let duplicateA = ExploreBoard(id: "same", title: "甲")
+            let duplicateB = ExploreBoard(id: "same", title: "乙")
+            ExploreBoardStore.save([duplicateA, duplicateB], to: defaults)
+            let fixed = ExploreBoardStore.load(from: defaults)
+            check(fixed.count == 2 && fixed.first?.id == "same" && fixed.first?.id != fixed.last?.id,
+                  "探索：读取时修正重复 ID")
+            check(fixed.map(\.title) == ["甲", "乙"], "探索：修正重复 ID 不影响顺序")
+        } else {
+            check(false, "探索：临时 UserDefaults 可用")
+        }
+        let oldWrapped = #"{"boards":[{"id":"ai-for-you","layout":"forYou"},{"id":"manual","layout":"editorial"}]}"#
+        check(ExploreBoardStore.decode(json: oldWrapped)?.map(\.id) == ["manual"],
+              "探索：导入旧配置时也跳过自动 AI 模块")
+        check(ExploreBoardStore.decode(json: "{\"boards\":[]}")?.isEmpty == true, "探索：支持配置包装格式")
+        check(ExploreBoardStore.decode(json: "not json") == nil, "探索：坏 JSON 不崩溃")
+
         check(ExploreFormat.wordCount("2040000") == "204万字", "探索：纯数字字数换算")
         check(ExploreFormat.wordCount("8500") == "8500字", "探索：不足万字按字显示")
         check(ExploreFormat.wordCount("204万字") == "204万字", "探索：带单位的字数原样显示")
@@ -79,59 +97,7 @@ enum ExploreBoardRegression {
         check(ExploreFormat.metaLine(kind: "都市异能", wordCount: "204万字") == "都市异能 · 204万字", "探索：元信息行")
         check(ExploreFormat.metaLine(kind: "  ", wordCount: nil) == nil, "探索：没有元信息不显示空点")
         check(ExploreFormat.tags("求生游戏, 悬疑流，游戏异界、多女主") == ["求生游戏", "悬疑流", "游戏异界", "多女主"],
-              "探索：标签分隔符")
-        check(ExploreFormat.tagText(["悬疑流", "多女主"]) == "悬疑流、多女主", "探索：标签回写")
-
-        // 7. 推荐语高亮：引号里的片段
-        let segments = ExploreReasonFormat.segments("这本“都市”佳作与你的匹配度高达87%！")
-        check(segments.count == 3, "探索：推荐语拆成三段")
-        check(segments[1].text == "“都市”" && segments[1].highlighted, "探索：引号片段高亮")
-        check(segments[0].text == "这本" && !segments[0].highlighted, "探索：普通片段不高亮")
-        let jp = ExploreReasonFormat.segments("这本「都市」佳作")
-        check(jp.count == 3 && jp[1].text == "「都市」" && jp[1].highlighted, "探索：直角引号也高亮")
-        check(ExploreReasonFormat.segments("没有引号") == [ExploreReasonFormat.Segment(text: "没有引号", highlighted: false)],
-              "探索：没有引号整段普通")
-
-        // 8. 板块落盘（独立 suite，不碰真实配置）
-        let suite = "explore.regression.\(UUID().uuidString)"
-        if let defaults = UserDefaults(suiteName: suite) {
-            ExploreBoardStore.save([board], to: defaults)
-            check(ExploreBoardStore.load(from: defaults) == [board], "探索：板块写入后读回")
-
-            // 重复呈现编辑页的旧 bug：同一份草稿（同 id）被存两次，ForEach 只画一张。
-            let duplicateA = ExploreBoard(id: "same", title: "甲")
-            let duplicateB = ExploreBoard(id: "same", title: "乙")
-            let fixed = ExploreBoardStore.uniqueIDs([duplicateA, duplicateB])
-            check(fixed.count == 2 && fixed[0].id != fixed[1].id, "探索：重复 id 自动换新")
-            check(fixed.map(\.title) == ["甲", "乙"], "探索：换 id 不影响顺序与内容")
-            check(ExploreBoardStore.uniqueIDs([duplicateA]).first?.id == "same", "探索：不重复时保留原 id")
-            if let data = try? JSONEncoder().encode([duplicateA, duplicateB]) {
-                defaults.set(data, forKey: ExploreBoardStore.defaultsKey)
-                let loaded = ExploreBoardStore.load(from: defaults)
-                check(loaded.count == 2 && loaded[0].id != loaded[1].id, "探索：读回配置修掉重复 id")
-            } else {
-                check(false, "探索：重复 id 测试可编码")
-            }
-            defaults.removePersistentDomain(forName: suite)
-        } else {
-            check(false, "探索：临时 UserDefaults 可用")
-        }
-        check(ExploreBoardStore.decode(json: "{\"boards\":[]}")?.isEmpty == true, "探索：配置导入包装格式")
-        check(ExploreBoardStore.decode(json: "not json") == nil, "探索：坏 JSON 不崩溃")
-
-        // 9. AI 元信息合并（临时书地址，写完删掉）
-        let key = "https://book.invalid/\(UUID().uuidString)"
-        let merged = try ExploreMetaStore.merge(json: "{\"\(key)\": {\"tags\": [\"悬疑流\"], \"reason\": \"这本「都市」佳作\"}}")
-        check(merged == 1, "探索：AI JSON 合并计数")
-        check(ExploreMetaStore.tags(for: key) == ["悬疑流"], "探索：AI 标签写入")
-        check(ExploreMetaStore.reason(for: key)?.contains("都市") == true, "探索：AI 推荐语写入")
-        ExploreMetaStore.remove(for: key)
-        check(ExploreMetaStore.tags(for: key).isEmpty, "探索：AI 元信息可删除")
-        do {
-            _ = try ExploreMetaStore.merge(json: "[1,2]")
-            check(false, "探索：错误结构应抛错")
-        } catch {
-            check(true, "探索：错误结构抛错")
-        }
+              "探索：手动标签分隔符")
+        check(ExploreFormat.tagText(["悬疑流", "多女主"]) == "悬疑流、多女主", "探索：手动标签回写")
     }
 }

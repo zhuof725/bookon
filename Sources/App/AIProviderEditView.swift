@@ -106,7 +106,7 @@ struct AIProviderEditView: View {
             Button("去填写", role: .cancel) {}
             Button("仍然保存") { commitSave() }
         } message: {
-            Text("云端服务没有密钥无法使用，探索页也不会生成推荐。如果这是本地或免鉴权服务，可以忽略。")
+            Text("需要鉴权的服务请填写 API Key。本地或免鉴权服务可以留空。")
         }
         .sheet(isPresented: $showModels) {
             AIModelPickerSheet(store: store,
@@ -320,7 +320,7 @@ struct AIProviderEditView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("设为默认").appFont(.body)
-                    Text("生成推荐语时优先使用这个服务").appFont(.caption).foregroundStyle(palette.secondary)
+                    Text("保存为默认 AI 服务").appFont(.caption).foregroundStyle(palette.secondary)
                 }
                 Spacer()
                 Toggle("", isOn: $makeDefault).labelsHidden()
@@ -338,7 +338,7 @@ struct AIProviderEditView: View {
                 }
                 Slider(value: $temperature, in: 0...1.5, step: 0.1) { Text("温度") }
                     .accessibilityIdentifier("ai.edit.temperature")
-                Text("越低越稳定，越高越发散。推荐语这类改写用 0.6~0.8。")
+                Text("温度越低，输出通常越稳定；越高，输出变化越大。")
                     .appFont(.caption).foregroundStyle(palette.secondary)
             }
             .padding(.vertical, 10)

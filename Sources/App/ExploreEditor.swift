@@ -26,7 +26,7 @@ struct ExploreBoardEditor: View {
         NavigationStack {
             List {
                 Section("标题") {
-                    TextField("留空则跟随分类名", text: $draft.title)
+                    TextField("留空使用默认标题", text: $draft.title)
                         .appFont(.body)
                         .accessibilityIdentifier("explore.editor.title")
                 }
@@ -38,7 +38,7 @@ struct ExploreBoardEditor: View {
                 } header: {
                     Text("版式")
                 } footer: {
-                    Text("标签版式用分类切换；「题材分组」会为每个分类各建一个横向书架；其它版式使用第一个分类。")
+                    Text("「题材分组」会为每个分类各建一个横向书架；其它版式使用第一个分类。")
                         .appFont(.caption)
                 }
 
@@ -63,21 +63,14 @@ struct ExploreBoardEditor: View {
 
                 Section("显示") {
                     Stepper(value: $draft.count, in: 1...30) {
-                        Text("显示 \(draft.count) 本").appFont(.body)
+                        Text(draft.layout == .genreStack ? "每组显示 \(draft.count) 本" : "显示 \(draft.count) 本")
+                            .appFont(.body)
                     }
                     if draft.layout.usesSubtitle {
                         TextField(draft.layout.placeholderSubtitle ?? "副标题", text: $draft.subtitle)
                             .appFont(.body)
-                    }
-                    TextField("标签，用逗号分隔（AI 未接入时的兜底）", text: $tagsText)
-                        .appFont(.body)
-                    if draft.layout == .forYou, !draft.hiddenBookURLs.isEmpty {
-                        Button {
-                            draft.hiddenBookURLs.removeAll()
-                        } label: {
-                            Text("恢复 \(draft.hiddenBookURLs.count) 本被隐藏的书")
-                                .appFont(.body)
-                        }
+                        TextField("标签，用逗号分隔", text: $tagsText)
+                            .appFont(.body)
                     }
                 }
 
@@ -182,7 +175,7 @@ struct ExploreBoardEditor: View {
             .buttonStyle(.plain)
             .disabled(index >= draft.categories.count - 1)
             .accessibilityLabel("将\(category.title)下移")
-            if draft.categories.first?.id == category.id {
+            if draft.layout != .genreStack, index == 0 {
                 Text("主")
                     .appFont(.system(size: 10, weight: .semibold))
                     .foregroundStyle(palette.secondary)

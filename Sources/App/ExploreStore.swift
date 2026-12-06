@@ -13,8 +13,6 @@ final class ExploreStore: ObservableObject {
     @Published private(set) var loading: Set<String> = []
     @Published private(set) var failed: Set<String> = []
     @Published private(set) var refreshing = false
-    /// 外部（AI）写入标签/推荐语后 +1，卡片据此重绘。
-    @Published private(set) var metaRevision = 0
 
     init(boards: [ExploreBoard]? = nil) {
         self.boards = boards ?? ExploreBoardStore.load()
@@ -61,30 +59,21 @@ final class ExploreStore: ObservableObject {
         loading.remove(key)
     }
 
-    /// 只重试失败过的分类，不动已经成功的板块。
-    func retryFailed() async {
+    /// 下拉只刷新已加载或失败的分类；管理菜单可刷新全部实际展示的分类。
+    func refreshAll(onlyLoaded: Bool = false) async {
         guard !refreshing else { return }
         refreshing = true
-        let categories = boards.flatMap(\.visibleCategories).filter { failed.contains($0.key) }
+        defer { refreshing = false }
+        var seen = Set<String>()
+        let categories = boards.flatMap(\.displayedCategories).filter { category in
+            (!onlyLoaded || books[category.key] != nil || failed.contains(category.key))
+                && seen.insert(category.key).inserted
+        }
         await withTaskGroup(of: Void.self) { group in
             for category in categories {
                 group.addTask { await self.load(category, force: true) }
             }
         }
-        refreshing = false
-    }
-
-    /// 下拉刷新：重新取所有板块里的分类。缓存先留着，新数据回来再替换，页面不会白屏。
-    func refreshAll() async {
-        guard !refreshing else { return }
-        refreshing = true
-        let categories = boards.flatMap(\.visibleCategories)
-        await withTaskGroup(of: Void.self) { group in
-            for category in categories {
-                group.addTask { await self.load(category, force: true) }
-            }
-        }
-        refreshing = false
     }
 
     // MARK: - 板块配置
@@ -99,18 +88,6 @@ final class ExploreStore: ObservableObject {
         // 编辑页的 @State 在重复呈现时可能保留上一份草稿（同一个 id）：
         // 追加前修掉重复 id，否则 ForEach 会把两张卡当成同一张只画一张。
         boards = ExploreBoardStore.uniqueIDs(boards + newBoards)
-        save()
-    }
-
-    /// 有则原地替换，没有则插入（AI 推荐板块用，保证只有一个）。
-    func upsert(_ board: ExploreBoard, atFront: Bool = false) {
-        if let index = boards.firstIndex(where: { $0.id == board.id }) {
-            boards[index] = board
-        } else if atFront {
-            boards.insert(board, at: 0)
-        } else {
-            boards.append(board)
-        }
         save()
     }
 
@@ -135,19 +112,7 @@ final class ExploreStore: ObservableObject {
         save()
     }
 
-    /// 「猜你喜欢」点 ×：记住这本书，不再出现在该板块。
-    func hide(bookURL: String, in boardID: String) {
-        guard let index = boards.firstIndex(where: { $0.id == boardID }) else { return }
-        boards[index] = boards[index].hiding(bookURL: bookURL)
-        save()
-    }
-
-    func save() {
+    private func save() {
         ExploreBoardStore.save(boards)
-    }
-
-    /// 标签 / 推荐语被外部改写后调用：卡片重绘。
-    func reloadMeta() {
-        metaRevision &+= 1
     }
 }

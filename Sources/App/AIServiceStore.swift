@@ -15,7 +15,7 @@ final class AIServiceStore: ObservableObject {
     @Published private(set) var configs: [String: AIServiceConfig] = [:]
     /// 有可用密钥的服务 id。
     @Published private(set) var keyedIDs: Set<String> = []
-    /// 默认用于「生成推荐语」等服务 id。
+    /// 默认 AI 服务的 id。
     @Published var defaultID: String? {
         didSet { defaults.set(defaultID, forKey: Self.defaultKey) }
     }
