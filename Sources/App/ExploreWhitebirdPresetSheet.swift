@@ -28,7 +28,7 @@ struct ExploreWhitebirdPresetSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background { AppThemeCanvas().ignoresSafeArea() }
-            .navigationTitle("白鸟社首页模板")
+            .navigationTitle("首页布局")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

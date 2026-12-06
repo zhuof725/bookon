@@ -81,12 +81,21 @@ struct ExploreBoardCard: View {
             ForEach(Array(categories.enumerated()), id: \.element.id) { index, category in
                 let covers = Array((store.books(for: category) ?? []).prefix(board.previewCount))
                 let sourceName = appStore.source(for: category.sourceURL)?.bookSourceName
-                ExploreCategoryLink(category: category, scale: 0.97) { available in
-                    ExploreEditorialTopicCard(books: covers, title: category.title,
-                                              subtitle: available ? board.displaySubtitle : "书源已删除",
-                                              kicker: board.tags.first ?? sourceName,
-                                              style: index.isMultiple(of: 2) ? .stack : .bento,
-                                              paletteIndex: index / 2)
+                let style: ExploreEditorialStyle = index.isMultiple(of: 2) ? .stack : .bento
+                let card = ExploreEditorialTopicCard(books: covers, title: category.title,
+                                                    subtitle: sourceName == nil ? "书源已删除" : board.displaySubtitle,
+                                                    kicker: board.tags.first ?? sourceName,
+                                                    style: style, paletteIndex: index / 2)
+                Group {
+                    if let sourceName {
+                        NavigationLink {
+                            ExploreTopicView(store: store, category: category, sourceName: sourceName,
+                                             subtitle: board.displaySubtitle, tags: board.tags, style: style)
+                        } label: { card }
+                        .buttonStyle(ExplorePress(scale: 0.97))
+                    } else {
+                        card.accessibilityHint("书源已删除，请在管理模块中更换分类。")
+                    }
                 }
                 .task(id: category.key) { await store.load(category) }
                 .accessibilityIdentifier("explore.topic.\(index)")
@@ -160,12 +169,18 @@ struct ExploreBoardCard: View {
 
     @ViewBuilder private func bookShelf(for category: ExploreCategory) -> some View {
         if let list = store.books(for: category), !list.isEmpty {
-            let books = Array(list.prefix(board.previewCount))
-            switch board.layout {
-            case .bookCarousel: ExploreCoverShelf(books: books, size: .standard)
-            case .asymmetricShelf: ExploreAsymmetricShelf(books: books)
-            case .chart: ExploreChartShelf(books: books)
-            default: ExploreCoverShelf(books: books, size: .compact)
+            if board.layout == .asymmetricShelf {
+                ExploreAsymmetricShelf(books: list) {
+                    ExplorePaginationTail(store: store, category: category, axis: .horizontal)
+                }
+                .accessibilityIdentifier("explore.shelf.asymmetric")
+            } else {
+                let books = Array(list.prefix(board.previewCount))
+                switch board.layout {
+                case .bookCarousel: ExploreCoverShelf(books: books, size: .standard)
+                case .chart: ExploreChartShelf(books: books)
+                default: ExploreCoverShelf(books: books, size: .compact)
+                }
             }
         } else if store.hasFailed(category) {
             ExploreModuleStatus(title: "加载失败", retry: { Task { await store.load(category, force: true) } })

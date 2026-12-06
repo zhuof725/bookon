@@ -59,6 +59,31 @@ struct ExploreRail<Content: View>: View {
     }
 }
 
+/// LazyHStack/VStack 可能预创建离屏子项；末端真实进入当前轴的滚动视口才翻页。
+struct ExploreEndVisibility: ViewModifier {
+    let axis: Axis
+    let onVisible: () -> Void
+
+    func body(content: Content) -> some View {
+        let horizontal = axis == .horizontal
+        content.onGeometryChange(for: Bool.self) { geometry in
+            let space = NamedCoordinateSpace.scrollView(axis: horizontal ? .horizontal : .vertical)
+            let frame = geometry.frame(in: space)
+            guard let viewport = geometry.bounds(of: space) else { return false }
+            if horizontal {
+                if let outer = geometry.bounds(of: .scrollView(axis: .vertical)) {
+                    let nested = geometry.frame(in: .scrollView(axis: .vertical))
+                    guard nested.maxY > 0 && nested.minY < outer.height else { return false }
+                }
+                return frame.maxX > 0 && frame.minX < viewport.width
+            }
+            return frame.maxY > 0 && frame.minY < viewport.height
+        } action: { isVisible in
+            if isVisible { onVisible() }
+        }
+    }
+}
+
 struct ExploreSectionHeading: View {
     @Environment(\.colorScheme) private var scheme
     let title: String

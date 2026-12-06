@@ -3,11 +3,9 @@ import SwiftUI
 /// 探索页：用白鸟社风格模块展示用户已配置书源中的内容。
 struct ExploreView: View {
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var appStore: AppStore
     @StateObject private var store = ExploreStore()
     @State private var sheet: ExploreSheet?
-    @State private var showsSections = false
 
     private enum ExploreSheet: Identifiable {
         case add(String), manage, template(String), edit(ExploreBoard)
@@ -24,54 +22,24 @@ struct ExploreView: View {
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ExploreHomeHeader {
-                        Button { setSections(!showsSections) } label: { ExploreHomePill(title: "分区") }
-                            .buttonStyle(ExplorePress(scale: 0.92))
-                            .opacity(store.boards.isEmpty ? 0.45 : 1)
-                            .disabled(store.boards.isEmpty)
-                            .accessibilityIdentifier("explore.sections.toggle")
-                        menuButton
-                    }
-                    if store.boards.isEmpty {
-                        emptyState
-                    } else {
-                        ForEach(store.boards) { board in
-                            ExploreBoardCard(store: store, board: board,
-                                             onEdit: { sheet = .edit(board) },
-                                             onDelete: { remove(board) })
-                                .id(board.id)
-                        }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ExploreHomeHeader { menuButton }
+                if store.boards.isEmpty {
+                    emptyState
+                } else {
+                    ForEach(store.boards) { board in
+                        ExploreBoardCard(store: store, board: board,
+                                         onEdit: { sheet = .edit(board) },
+                                         onDelete: { remove(board) })
                     }
                 }
-                .padding(.bottom, 28) // 原生 TabView 已占底部安全区，不再重复预留网页浮栏。
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollIndicators(.hidden)
-            .refreshable { await store.refreshAll(onlyLoaded: true) }
-            .accessibilityHidden(showsSections)
-            .overlay(alignment: .topTrailing) {
-                if showsSections {
-                    ZStack(alignment: .topTrailing) {
-                        Color.clear.contentShape(Rectangle())
-                            .onTapGesture { setSections(false) }
-                            .accessibilityHidden(true)
-                        ExploreSectionPopover(boards: store.boards) { id in
-                            setSections(false)
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                                proxy.scrollTo(id, anchor: .top)
-                            }
-                        } onDismiss: {
-                            setSections(false)
-                        }
-                        .padding(.top, 54).padding(.trailing, 16)
-                    }
-                    .transition(.opacity)
-                }
-            }
+            .padding(.bottom, 28) // 原生 TabView 已占底部安全区，不再重复预留网页浮栏。
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollIndicators(.hidden)
+        .refreshable { await store.refreshAll(onlyLoaded: true) }
         .background { look.page.ignoresSafeArea() }
         .navigationTitle("探索")
         .toolbar(.hidden, for: .navigationBar)
@@ -93,18 +61,14 @@ struct ExploreView: View {
         .accessibilityIdentifier("explore.page")
     }
 
-    private func setSections(_ value: Bool) {
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { showsSections = value }
-    }
-
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("还没有探索模块").font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(look.title)
-            Text("选用首页模板，给栏目绑定你的书源分类。")
+            Text("选用首页布局，给栏目绑定你的书源分类。")
                 .font(.system(size: 13)).foregroundStyle(look.secondary)
             Button { sheet = .template(UUID().uuidString) } label: {
-                ExploreHomePill(title: "使用首页模板")
+                ExploreHomePill(title: "使用首页布局")
             }
             .buttonStyle(ExplorePress(scale: 0.92))
             .accessibilityIdentifier("explore.empty.primary")
@@ -117,7 +81,7 @@ struct ExploreView: View {
     private var menuButton: some View {
         Menu {
             Button { sheet = .template(UUID().uuidString) } label: {
-                Label("白鸟社首页模板", systemImage: "square.stack.3d.up")
+                Label("首页布局", systemImage: "square.stack.3d.up")
             }
             Button { sheet = .add(UUID().uuidString) } label: { Label("添加模块", systemImage: "plus") }
             Button { sheet = .manage } label: { Label("管理模块", systemImage: "slider.horizontal.3") }
@@ -127,8 +91,10 @@ struct ExploreView: View {
             }
             .disabled(store.refreshing || store.boards.isEmpty)
         } label: {
-            ExploreHomePill(title: "管理")
+            ExploreCircleControl(symbol: "ellipsis")
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("探索管理")
         .accessibilityIdentifier("explore.menu")
     }
 

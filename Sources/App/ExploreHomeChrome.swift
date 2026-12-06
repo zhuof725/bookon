@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 参考手机页标题行的 33/16 pt 横向留白、59 pt 行高和双胶囊。
+/// 保留标题行的横向留白与 59 pt 行高，动作区只放右上角的更多菜单。
 struct ExploreHomeHeader<Actions: View>: View {
     @Environment(\.colorScheme) private var scheme
     @ViewBuilder let actions: () -> Actions
@@ -49,54 +49,29 @@ struct ExploreHomePill: View {
     }
 }
 
-/// 分区只定位本页已有的模块，不改变数据源或配置。
-struct ExploreSectionPopover: View {
+struct ExploreCircleControl: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var solid
-    let boards: [ExploreBoard]
-    let onSelect: (String) -> Void
-    let onDismiss: () -> Void
+    let symbol: String
+    var tinted = false
 
     var body: some View {
         let look = ExploreLook(isDark: scheme == .dark)
-        let shape = RoundedRectangle(cornerRadius: 34)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("探索分区")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(look.secondary)
-                    .padding(.leading, 20).padding(.vertical, 6)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(boards) { board in
-                    Button {
-                        onSelect(board.id)
-                    } label: {
-                        HStack(spacing: 13) {
-                            Image(systemName: board.layout.symbol)
-                                .font(.system(size: 18)).frame(width: 22)
-                                .accessibilityHidden(true)
-                            Text(board.displayTitle).font(.system(size: 16.5)).lineLimit(1)
-                            Spacer(minLength: 2)
-                        }
-                        .foregroundStyle(look.title)
-                        .padding(.horizontal, 16)
-                        .frame(height: 42)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ExplorePress(scale: 0.98))
+        Image(systemName: symbol)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(tinted ? Color.white : look.title)
+            .frame(width: 44, height: 44)
+            .background {
+                if tinted {
+                    Circle().fill(ExploreLook.rgb(0x367e6d))
+                } else if solid {
+                    Circle().fill(look.panel)
+                } else {
+                    Circle().fill(.regularMaterial)
                 }
             }
-            .padding(.horizontal, 8).padding(.top, 10).padding(.bottom, 12)
-        }
-        .scrollIndicators(.hidden)
-        .frame(width: 250, height: min(520, 51 + CGFloat(boards.count) * 42))
-        .background {
-            if solid { shape.fill(look.panel) } else { shape.fill(.regularMaterial) }
-        }
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.white.opacity(look.isDark ? 0.16 : 0.9), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.15), radius: 23, y: 18)
-        .accessibilityAction(.escape) { onDismiss() }
-        .accessibilityIdentifier("explore.sections")
+            .overlay { Circle().strokeBorder(tinted ? .white.opacity(0.16) : look.hairline, lineWidth: 0.75) }
+            .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.13), radius: 5, y: 2)
+            .contentShape(Circle())
     }
 }

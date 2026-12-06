@@ -51,14 +51,15 @@ private extension EnvironmentValues {
 }
 
 struct ExploreFixtureCanvas: View {
-    enum Panel {
-        case editorial, bento, shelves, asymmetric, chart
+    enum Panel: Equatable {
+        case editorial, bento, shelves, asymmetric, chart, topicStack, topicBento
 
         var height: CGFloat {
             switch self {
             case .editorial, .bento: return 410
             case .shelves: return 490
             case .asymmetric, .chart: return 350
+            case .topicStack, .topicBento: return 700
             }
         }
     }
@@ -110,6 +111,21 @@ struct ExploreFixtureCanvas: View {
                         ExploreChartShelf(books: books)
                             .environment(\.coverProbeScope, "chart")
                     }
+                case .topicStack, .topicBento:
+                    let style: ExploreEditorialStyle = panel == .topicStack ? .stack : .bento
+                    ExploreTopicContent(style: style, title: "After Hours", subtitle: "Stories after dark",
+                                        metadata: "LOCAL FIXTURE", books: books) { EmptyView() }
+                        .environment(\.coverProbeScope, "topic")
+                        .overlay(alignment: .top) {
+                            HStack {
+                                ExploreCircleControl(symbol: "chevron.backward", tinted: style == .stack)
+                                    .measureExploreFrame("topic-back")
+                                Spacer()
+                                ExploreCircleControl(symbol: "ellipsis", tinted: style == .stack)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.top, 6)
+                        }
                 }
             }
             .frame(width: ExploreFixture.width, height: panel.height, alignment: .top)
@@ -142,6 +158,34 @@ struct ExploreFixtureCanvas: View {
     }
 }
 
+@MainActor final class ExploreScrollProbe: ObservableObject {
+    @Published var showTail = false
+}
+
+struct ExploreScrollFixture: View {
+    @ObservedObject var probe: ExploreScrollProbe
+    let onTail: () -> Void
+
+    var body: some View {
+        let books = ExploreFixture.books + (5...8).map {
+            Book(bookUrl: "fixture://book/\($0)", name: "Fixture \($0)", origin: "fixture://source")
+        }
+        ScrollView {
+            ScrollViewReader { proxy in
+                ExploreAsymmetricShelf(books: books) {
+                    Color.clear.frame(width: 62, height: 236)
+                        .modifier(ExploreEndVisibility(axis: .horizontal, onVisible: onTail))
+                        .id("load-next-page")
+                }
+                .onChange(of: probe.showTail) { _, show in
+                    if show { proxy.scrollTo("load-next-page", anchor: .trailing) }
+                }
+            }
+        }
+        .frame(width: ExploreFixture.width, height: 300)
+    }
+}
+
 // The only dependency substitutes. The actual BookCoverLocation resolves the fixture URL;
 // this artwork never interprets it as a file or network request.
 struct DiscoverCoverImage: View {
@@ -167,7 +211,14 @@ struct DiscoverCoverImage: View {
             }
             .background {
                 if let scope {
-                    Color.clear.measureExploreFrame("\(scope)-\(index)")
+                    GeometryReader { geometry in
+                        // Topic stacks reuse each cover in the hero and the list; distinguish by width.
+                        let width = geometry.size.width
+                        let variant = scope == "topic" ? (width >= 100 ? "-wide" : width >= 70 ? "-narrow" : "-row") : ""
+                        Color.clear.preference(key: ExploreFrames.self, value: [
+                            "\(scope)-\(index)\(variant)": geometry.frame(in: .named(ExploreFrames.space))
+                        ])
+                    }
                 }
             }
         } else {

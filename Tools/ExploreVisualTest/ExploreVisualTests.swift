@@ -59,6 +59,59 @@ final class ExploreVisualTests: XCTestCase {
         XCTAssertEqual(third.minY - second.minY, 97.5, accuracy: 0.5)
     }
 
+    @MainActor func testAsymmetricTailLoadsWhenVisible() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        let probe = ExploreScrollProbe()
+        let ready = expectation(description: "Horizontal end entered the viewport")
+        var reachedTail = false
+        let host = UIHostingController(rootView: ExploreScrollFixture(probe: probe) {
+            if !reachedTail { reachedTail = true; ready.fulfill() }
+        })
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        window.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertFalse(reachedTail, "A lazily created offscreen tail must not fetch the next page")
+        probe.showTail = true
+        await fulfillment(of: [ready], timeout: 5)
+    }
+
+    @MainActor func testStackTopicFanAndBookRows() async throws {
+        let keys: Set<String> = ["topic-back", "topic-0-wide", "topic-1-narrow", "topic-0-row"]
+        let frames = try await capture(.topicStack, name: "Stack topic detail", keys: keys)
+        let back = try XCTUnwrap(frames["topic-back"])
+        let front = try XCTUnwrap(frames["topic-0-wide"])
+        let rear = try XCTUnwrap(frames["topic-1-narrow"])
+        let row = try XCTUnwrap(frames["topic-0-row"])
+        XCTAssertEqual(back.size, CGSize(width: 44, height: 44))
+        XCTAssertEqual(front.midX, ExploreFixture.width / 2, accuracy: 0.5)
+        XCTAssertGreaterThan(front.minY, back.maxY)
+        XCTAssertGreaterThan(rear.minY, front.minY)
+        XCTAssertEqual(rear.maxY, front.maxY, accuracy: 0.5)
+        XCTAssertGreaterThan(row.minY, front.maxY)
+        XCTAssertEqual(row.width, 58, accuracy: 0.5)
+    }
+
+    @MainActor func testBentoTopicKeepsFeaturedPairOverGrid() async throws {
+        let keys: Set<String> = ["topic-back", "topic-0-wide", "topic-1-wide", "topic-2-wide", "topic-3-wide"]
+        let frames = try await capture(.topicBento, name: "Bento topic detail", keys: keys)
+        let back = try XCTUnwrap(frames["topic-back"])
+        let first = try XCTUnwrap(frames["topic-0-wide"])
+        let second = try XCTUnwrap(frames["topic-1-wide"])
+        let third = try XCTUnwrap(frames["topic-2-wide"])
+        let fourth = try XCTUnwrap(frames["topic-3-wide"])
+        XCTAssertGreaterThan(first.minY, back.maxY)
+        XCTAssertEqual(first.minY, second.minY, accuracy: 0.5)
+        XCTAssertEqual(first.width, second.width, accuracy: 0.5)
+        XCTAssertEqual(first.minX, third.minX, accuracy: 0.5)
+        XCTAssertEqual(second.minX, fourth.minX, accuracy: 0.5)
+        XCTAssertGreaterThan(second.minX, first.maxX)
+        XCTAssertGreaterThan(third.minY, first.maxY)
+    }
+
     private func check(_ frame: CGRect, x: CGFloat, width: CGFloat, height: CGFloat,
                        file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(frame.minX, x, accuracy: 0.5, file: file, line: line)

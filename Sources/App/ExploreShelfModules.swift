@@ -31,8 +31,9 @@ struct ExploreCoverLink: View {
 }
 
 /// 一张 156×236 主封面，右侧每列上下两张 74×112，所有列共用一个横滑栏。
-struct ExploreAsymmetricShelf: View {
+struct ExploreAsymmetricShelf<Tail: View>: View {
     let books: [Book]
+    @ViewBuilder let tail: () -> Tail
 
     var body: some View {
         if let first = books.first {
@@ -41,14 +42,19 @@ struct ExploreAsymmetricShelf: View {
                 ExploreCoverLink(book: first, size: .main)
                 ForEach(pairs.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(pairs[index].enumerated()), id: \.offset) { _, book in
+                        ForEach(pairs[index]) { book in
                             ExploreCoverLink(book: book, size: .mini)
                         }
                     }
                 }
+                tail()
             }
         }
     }
+}
+
+extension ExploreAsymmetricShelf where Tail == EmptyView {
+    init(books: [Book]) { self.init(books: books) { EmptyView() } }
 }
 
 /// 参考页每一滑列展示三条；编号取整栏顺序而不是每列重新计数。

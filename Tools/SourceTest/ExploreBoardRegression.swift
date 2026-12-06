@@ -52,7 +52,7 @@ enum ExploreBoardRegression {
                   "探索：\(layout.rawValue) 的手动副标题支持")
             check(configured.subtitle == "  手写副标题  " && configured.categories == [empty, first, second],
                   "探索：\(layout.rawValue) 的显示策略不改原始配置")
-            let previewCount = layout == .editorial ? 5 : (layout == .categoryList ? 0 : 11)
+            let previewCount = layout == .editorial ? 5 : (layout.previewCountRange == nil ? 0 : 11)
             check(configured.count == 11 && configured.previewCount == previewCount,
                   "探索：\(layout.rawValue) 的预览限制不改原始数量")
         }
@@ -97,6 +97,7 @@ enum ExploreBoardRegression {
               && oldEditorial.tags == ["手写眉标"], "探索：旧专题的数量和手写眉标保留，显示限制为五个封面")
 
         preset(first: first, second: second, empty: empty, check: check)
+        pagination(check: check)
 
         let suite = "explore.regression.\(UUID().uuidString)"
         if let defaults = UserDefaults(suiteName: suite) {
@@ -133,6 +134,39 @@ enum ExploreBoardRegression {
         check(ExploreFormat.tags("求生游戏, 悬疑流，游戏异界、多女主") == ["求生游戏", "悬疑流", "游戏异界", "多女主"],
               "探索：手动标签分隔符")
         check(ExploreFormat.tagText(["悬疑流", "多女主"]) == "悬疑流、多女主", "探索：手动标签回写")
+    }
+
+    private static func pagination(check: (Bool, String) -> Void) {
+        func supports(_ url: String) -> Bool {
+            ExploreCategory(sourceURL: "https://source.invalid", url: url, title: "分页").supportsPagination
+        }
+        check(ExploreLayout.asymmetricShelf.previewCountRange == nil, "探索主推：编辑器不再限制预览数量")
+        check(["/list?p={{page}}", "/list/{page}", "/list/{{ page + 1 }}", "/list/<1,2,3>",
+               "@js:'/list?p='+page", #"/list,{"method":"POST","body":"p={{page}}"}"#].allSatisfy(supports),
+              "探索分页识别模板、脚本、选项正文和页码选择式")
+        check(!supports("/list?page=1") && !supports("/list?key={{key}}") && !supports("@js:'/list'"),
+              "探索分页不猜测固定地址的页码")
+        func book(_ index: Int) -> Book {
+            Book(bookUrl: "https://source.invalid/book/\(index)", name: "书 \(index)", origin: "https://source.invalid")
+        }
+        let first = (1...37).map(book)
+        var pages = ExploreBookPages(firstPage: first + [book(1)], supportsPagination: true)
+        check(pages.books == first && pages.nextPage == 2, "探索主推：首屏保留全部结果并去重")
+        let later = (38...72).map(book)
+        pages.append([book(1)] + later + [book(38)])
+        check(pages.books == first + later && pages.nextPage == 3, "探索主推：续页按源顺序追加，跨页和页内去重")
+        pages.append(later)
+        check(pages.nextPage == nil && pages.books.count == 72, "探索主推：源重复整页时停止，不循环请求")
+        pages.append([book(73)])
+        check(pages.books.count == 72, "探索主推：末页后忽略之后到达的结果")
+        pages = ExploreBookPages(firstPage: first, supportsPagination: true)
+        pages.append([])
+        check(pages.nextPage == nil, "探索主推：空页结束")
+        check(ExploreBookPages(firstPage: [], supportsPagination: true).nextPage == nil,
+              "探索主推：首屏无结果时不尝试第二页")
+        check(ExploreBookPages(firstPage: first, supportsPagination: false).books == first
+              && ExploreBookPages(firstPage: first, supportsPagination: false).nextPage == nil,
+              "探索主推：不分页的书源仍完整显示首屏")
     }
 
     private static func preset(first: ExploreCategory, second: ExploreCategory, empty: ExploreCategory,

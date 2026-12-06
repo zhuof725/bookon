@@ -20,7 +20,7 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .editorial: return "横滑专题卡：三封面叠放与五封面拼图交替"
         case .compactRow: return "横向滑动的紧凑封面书架"
         case .bookCarousel: return "横向滑动的大封面书单"
-        case .asymmetricShelf: return "左侧大封面，右侧每列叠放两张小封面"
+        case .asymmetricShelf: return "左侧大封面，右侧每列两张小封面；滑到末尾继续加载"
         case .chart: return "每列三本，横滑浏览连续编号榜单"
         case .genreStack: return "每个分类各有一组横向书架"
         case .categoryList: return "每个分类一行链接，点开才加载书单"
@@ -60,7 +60,7 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
     var previewCountRange: ClosedRange<Int>? {
         switch self {
         case .editorial: return 1...5
-        case .categoryList: return nil
+        case .asymmetricShelf, .categoryList: return nil
         default: return 1...30
         }
     }
@@ -109,6 +109,16 @@ struct ExploreCategory: Codable, Hashable, Identifiable {
 
     var isEmpty: Bool {
         url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 沿用 AnalyzeUrl 的页码占位符、脚本变量或 <第1页,第2页> 选择式，不猜测静态 URL 的页码。
+    var supportsPagination: Bool {
+        let page = #"\b(?:page|searchPage)\b"#
+        if url.contains("{page}") { return true }
+        if url.range(of: #"\{\{[^}]*"# + page + #"[^}]*\}\}|<[^<>,]+,[^<>]+>"#,
+                     options: .regularExpression) != nil { return true }
+        return url.range(of: #"@js:|<js>"#, options: [.caseInsensitive, .regularExpression]) != nil
+            && url.range(of: page, options: .regularExpression) != nil
     }
 
     private enum CodingKeys: String, CodingKey { case sourceURL, url, title }
