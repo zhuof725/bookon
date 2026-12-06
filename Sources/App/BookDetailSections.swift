@@ -196,7 +196,7 @@ struct BookDetailRelatedSections: View {
 
     private func thumbnail(_ candidate: Book, width: CGFloat, height: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: 5)
-        ShelfCoverImage(url: BookCoverLocation.url(for: candidate), origin: candidate.origin)
+        return ShelfCoverImage(url: BookCoverLocation.url(for: candidate), origin: candidate.origin)
             .frame(width: width, height: height)
             .overlay(alignment: .leading) {
                 LinearGradient(colors: [.black.opacity(0.25), .white.opacity(0.24), .clear],
