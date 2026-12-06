@@ -155,14 +155,14 @@ struct DiscoverCoverImage: View {
            Self.palette.indices.contains(index) {
             Canvas { context, size in
                 let bounds = CGRect(origin: .zero, size: size)
-                context.fill(Path(rect: bounds), with: .color(ExploreLook.rgb(Self.palette[index])))
+                context.fill(Path(bounds), with: .color(ExploreLook.rgb(Self.palette[index])))
                 let w = size.width, h = size.height
                 let disc = CGRect(x: w * 0.22, y: h * 0.19, width: w * 0.7, height: w * 0.7)
                 context.fill(Path(ellipseIn: disc), with: .color(.white.opacity(0.25)))
                 for line in 0..<3 {
                     let rule = CGRect(x: w * 0.18, y: h * (0.72 + CGFloat(line) * 0.06),
                                       width: w * (0.64 - CGFloat(line) * 0.1), height: h * 0.018)
-                    context.fill(Path(rect: rule), with: .color(.white.opacity(0.58)))
+                    context.fill(Path(rule), with: .color(.white.opacity(0.58)))
                 }
             }
             .background {
