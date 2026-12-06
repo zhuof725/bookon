@@ -1,0 +1,130 @@
+import SwiftUI
+
+/// 普通封面横栏没有书名底条；书名仍作为原生无障碍标签。
+struct ExploreCoverShelf: View {
+    let books: [Book]
+    let size: ExploreReferenceCover.Size
+
+    var body: some View {
+        ExploreRail(spacing: 15, trailing: 20, top: 4, bottom: 24) {
+            ForEach(Array(books.enumerated()), id: \.offset) { _, book in
+                ExploreCoverLink(book: book, size: size)
+            }
+        }
+    }
+}
+
+struct ExploreCoverLink: View {
+    let book: Book
+    let size: ExploreReferenceCover.Size
+
+    var body: some View {
+        NavigationLink {
+            BookDetailView(book: book)
+        } label: {
+            ExploreReferenceCover(book: book, size: size)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ExplorePress())
+        .accessibilityLabel(book.name)
+    }
+}
+
+/// 一张 156×236 主封面，右侧每列上下两张 74×112，所有列共用一个横滑栏。
+struct ExploreAsymmetricShelf: View {
+    let books: [Book]
+
+    var body: some View {
+        if let first = books.first {
+            let pairs = ExploreShelfRows.groups(Array(books.dropFirst()), size: 2)
+            ExploreRail(spacing: 12, trailing: 28, top: 6, bottom: 26) {
+                ExploreCoverLink(book: first, size: .main)
+                ForEach(pairs.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(pairs[index].enumerated()), id: \.offset) { _, book in
+                            ExploreCoverLink(book: book, size: .mini)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// 参考页每一滑列展示三条；编号取整栏顺序而不是每列重新计数。
+struct ExploreChartShelf: View {
+    @Environment(\.colorScheme) private var scheme
+    let books: [Book]
+
+    var body: some View {
+        let columns = ExploreShelfRows.groups(books, size: 3)
+        let look = ExploreLook(isDark: scheme == .dark)
+        ExploreRail(spacing: 18, trailing: 24, top: 4, bottom: 24) {
+            ForEach(columns.indices, id: \.self) { column in
+                VStack(alignment: .leading, spacing: 11) {
+                    ForEach(Array(columns[column].enumerated()), id: \.offset) { row, book in
+                        NavigationLink {
+                            BookDetailView(book: book)
+                        } label: {
+                            ExploreChartEntry(book: book, rank: column * 3 + row + 1)
+                        }
+                        .buttonStyle(ExplorePress())
+                        if row + 1 < columns[column].count {
+                            Rectangle().fill(look.hairline).frame(height: 0.5)
+                        }
+                    }
+                }
+                .frame(width: 286, alignment: .leading)
+            }
+        }
+    }
+}
+
+private struct ExploreChartEntry: View {
+    @Environment(\.colorScheme) private var scheme
+    let book: Book
+    let rank: Int
+
+    var body: some View {
+        let look = ExploreLook(isDark: scheme == .dark)
+        let author = book.author.trimmingCharacters(in: .whitespacesAndNewlines)
+        let meta = [book.kind, book.lastChapter].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+        HStack(spacing: 14) {
+            ExploreReferenceCover(book: book, size: .chart)
+            Text("\(rank)")
+                .font(.system(size: 17, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(look.heading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(book.name)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(look.title)
+                    .lineLimit(1)
+                if !author.isEmpty {
+                    Text(author).font(.system(size: 12)).foregroundStyle(look.secondary).lineLimit(1)
+                }
+                if !meta.isEmpty {
+                    Text(meta).font(.system(size: 11)).foregroundStyle(look.secondary).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: 75)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 只负责把原顺序的书目分列，不排序或填造额外书籍。
+enum ExploreShelfRows {
+    static func groups<T>(_ items: [T], size: Int) -> [[T]] {
+        guard size > 0 else { return [] }
+        return stride(from: 0, to: items.count, by: size).map { start in
+            Array(items[start..<min(start + size, items.count)])
+        }
+    }
+}

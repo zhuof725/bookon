@@ -1,266 +1,165 @@
 import SwiftUI
-import UIKit
 
-/// 「探索」页的固定色与共用尺寸。
-///
-/// 暖红色用于榜单前三及强调标签。
-/// 这是版式自身的强调色，不跟随主题强调色，避免自定义主题把整套参考配色打散。
-enum ExploreStyle {
-    /// 参考图的品牌红。
-    static let hot = Color(red: 0.914, green: 0.325, blue: 0.259)
-    /// 标签的暖色底 / 字色（深浅色分别取值）。
-    static let tagBackground = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.29, green: 0.24, blue: 0.17, alpha: 1)
-            : UIColor(red: 0.976, green: 0.933, blue: 0.867, alpha: 1)
-    })
-    static let tagText = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.88, green: 0.74, blue: 0.55, alpha: 1)
-            : UIColor(red: 0.635, green: 0.435, blue: 0.243, alpha: 1)
-    })
+/// 白鸟社手机首页的尺寸与浅／深色规则。仅作用于探索，不覆盖 App 全局主题。
+struct ExploreLook {
+    let isDark: Bool
+    static let leading: CGFloat = 32
+    static let railInset: CGFloat = 24
 
-    static let cardRadius: CGFloat = 20
-    static let innerRadius: CGFloat = 6
+    static func rgb(_ hex: UInt32) -> Color {
+        Color(red: Double((hex >> 16) & 255) / 255,
+              green: Double((hex >> 8) & 255) / 255,
+              blue: Double(hex & 255) / 255)
+    }
+
+    var page: Color { isDark ? .black : .white }
+    var title: Color { Self.rgb(isDark ? 0xf5f5f7 : 0x111111) }
+    var heading: Color { Self.rgb(isDark ? 0xf5f5f7 : 0x1d1d1f) }
+    var secondary: Color { Self.rgb(isDark ? 0x98989d : 0x828287) }
+    var chevron: Color { Self.rgb(isDark ? 0x636366 : 0x8e8e93) }
+    var placeholder: Color { Self.rgb(isDark ? 0x141416 : 0xe5e5ea) }
+    var panel: Color { isDark ? Self.rgb(0x1c1c1e) : .white }
+    var hairline: Color { isDark ? .white.opacity(0.11) : .black.opacity(0.08) }
+
+    func section(_ layout: ExploreLayout) -> some ShapeStyle {
+        let stops: [Gradient.Stop]
+        if isDark || layout == .categoryList {
+            stops = [.init(color: page, location: 0), .init(color: page, location: 1)]
+        } else if layout == .editorial {
+            stops = [.init(color: .white, location: 0.34), .init(color: Self.rgb(0xfafafc), location: 0.66),
+                     .init(color: Self.rgb(0xf3f3f6), location: 1)]
+        } else if layout == .genreStack {
+            stops = [.init(color: .white, location: 0), .init(color: Self.rgb(0xfafafc), location: 0.65),
+                     .init(color: Self.rgb(0xf4f4f7), location: 1)]
+        } else {
+            stops = [.init(color: .white, location: 0), .init(color: Self.rgb(0xfdfdfe), location: 0.32),
+                     .init(color: Self.rgb(0xf9f9fb), location: 0.68), .init(color: Self.rgb(0xf4f4f7), location: 1)]
+        }
+        return LinearGradient(stops: stops, startPoint: .top, endPoint: .bottom)
+    }
 }
 
-// MARK: - 卡片容器
-
-/// 白底大圆角卡片：参考图里每个板块都是一张这样的卡。
-struct ExploreCard<Content: View>: View {
-    @ThemePalette private var palette
+/// 不吸附的横滑栏。背景由栏目的整宽渐变负责，横栏自己只裁切滑动内容。
+struct ExploreRail<Content: View>: View {
     var spacing: CGFloat
-    var padding: CGFloat
-    private let content: Content
-
-    init(spacing: CGFloat = 14, padding: CGFloat = 16, @ViewBuilder content: () -> Content) {
-        self.spacing = spacing
-        self.padding = padding
-        self.content = content()
-    }
+    var trailing: CGFloat
+    var top: CGFloat
+    var bottom: CGFloat
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: spacing) { content }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(padding)
-            .background {
-                RoundedRectangle(cornerRadius: ExploreStyle.cardRadius, style: .continuous)
-                    .fill(palette.surface)
-            }
+        ScrollView(.horizontal) {
+            LazyHStack(alignment: .top, spacing: spacing) { content() }
+                .padding(.leading, ExploreLook.leading)
+                .padding(.trailing, trailing)
+                .padding(.top, top)
+                .padding(.bottom, bottom)
+        }
+        .scrollIndicators(.hidden)
     }
 }
 
-// MARK: - 页头
-
-/// 普通板块页头：标题（可带副标题）+「更多」。
-struct ExploreCardHeader: View {
-    @ThemePalette private var palette
+struct ExploreSectionHeading: View {
+    @Environment(\.colorScheme) private var scheme
     let title: String
     var subtitle: String? = nil
-    var more: ExploreCategory? = nil
+    var showsChevron = false
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Text(title)
-                .appFont(.system(size: 21, weight: .bold))
-                .foregroundStyle(palette.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            if let subtitle, !subtitle.isEmpty {
-                Rectangle()
-                    .fill(palette.border.opacity(0.7))
-                    .frame(width: 1, height: 15)
-                Text(subtitle)
-                    .appFont(.system(size: 13))
-                    .foregroundStyle(palette.secondary)
+        let look = ExploreLook(isDark: scheme == .dark)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 19, weight: .semibold))
+                    .tracking(-0.25)
+                    .foregroundStyle(look.title)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            Spacer(minLength: 6)
-            if let more { ExploreMoreLink(category: more) }
-        }
-    }
-}
-
-/// 「更多 >」胶囊。
-struct ExploreMoreLink: View {
-    @ThemePalette private var palette
-    @EnvironmentObject private var appStore: AppStore
-    let category: ExploreCategory
-
-    var body: some View {
-        if let source = appStore.source(for: category.sourceURL) {
-            NavigationLink {
-                DiscoverBooksView(source: source, kindTitle: category.title, kindUrl: category.url)
-            } label: {
-                HStack(spacing: 3) {
-                    Text("更多").appFont(.system(size: 13))
+                    .frame(minHeight: 23)
+                if showsChevron {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                }
-                .foregroundStyle(palette.secondary)
-                .padding(.horizontal, 12)
-                .frame(height: 30)
-                .background {
-                    Capsule().stroke(palette.border.opacity(0.6), lineWidth: 1)
-                }
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-}
-
-// MARK: - 小部件
-
-enum ExploreTagKind {
-    /// 暖色主题标签。
-    case warm
-    /// 淡红高亮标签。
-    case hot
-    /// 浅灰。
-    case plain
-}
-
-struct ExploreTagPill: View {
-    @ThemePalette private var palette
-    let text: String
-    var kind: ExploreTagKind = .plain
-
-    var body: some View {
-        Text(text)
-            .appFont(.system(size: 10.5))
-            .foregroundStyle(foreground)
-            .lineLimit(1)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background {
-                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(background)
-            }
-    }
-
-    private var foreground: Color {
-        switch kind {
-        case .warm: return ExploreStyle.tagText
-        case .hot: return ExploreStyle.hot
-        case .plain: return palette.secondary
-        }
-    }
-
-    private var background: Color {
-        switch kind {
-        case .warm: return ExploreStyle.tagBackground
-        case .hot: return ExploreStyle.hot.opacity(0.10)
-        case .plain: return palette.selection.opacity(0.55)
-        }
-    }
-}
-
-/// 榜单排名：前三名用暖红圆角块 + 白字，其余只显示灰色数字。
-struct ExploreRankBadge: View {
-    @ThemePalette private var palette
-    let rank: Int
-    var size: CGFloat = 20
-
-    var body: some View {
-        Text("\(rank)")
-            .appFont(.system(size: rank <= 3 ? 12 : 13, weight: .bold))
-            .foregroundStyle(rank <= 3 ? .white : palette.secondary)
-            .frame(width: size, height: size)
-            .background {
-                if rank <= 3 {
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(ExploreStyle.hot.opacity(0.9))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(look.chevron)
+                        .frame(width: 15, height: 15)
+                        .accessibilityHidden(true)
                 }
             }
-    }
-}
-
-/// 榜单里紧跟标题的序号（没有色块，只有颜色）。
-struct ExploreRankNumber: View {
-    @ThemePalette private var palette
-    let rank: Int
-
-    var body: some View {
-        Text("\(rank)")
-            .appFont(.system(size: 14, weight: .bold))
-            .foregroundStyle(rank <= 3 ? ExploreStyle.hot : palette.secondary)
-            .frame(width: 15, alignment: .leading)
-    }
-}
-
-/// 探索页统一封面：内存 + 磁盘缓存、按书源请求头下载。
-struct ExploreCover: View {
-    let book: Book
-
-    var body: some View {
-        DiscoverCoverImage(url: BookCoverLocation.url(for: book), origin: book.origin)
-            .clipShape(RoundedRectangle(cornerRadius: ExploreStyle.innerRadius, style: .continuous))
-    }
-}
-
-/// 把「更多」等导航包一层，行内容自己决定排版。
-struct ExploreBookLink<Content: View>: View {
-    let book: Book
-    private let content: Content
-
-    init(book: Book, @ViewBuilder content: () -> Content) {
-        self.book = book
-        self.content = content()
-    }
-
-    var body: some View {
-        NavigationLink {
-            BookDetailView(book: book)
-        } label: {
-            content
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// 加载中 / 失败 / 空态的统一占位。
-struct ExploreStateRow: View {
-    @ThemePalette private var palette
-    let loading: Bool
-    let failed: Bool
-    var onRetry: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if failed {
-                Text("加载失败").appFont(.footnote).foregroundStyle(palette.secondary)
-                if let onRetry {
-                    Button("重试", action: onRetry)
-                        .appFont(.footnote.weight(.semibold))
-                }
-            } else {
-                if loading { ProgressView().controlSize(.small) }
-                Text(loading ? "加载中…" : "暂无内容")
-                    .appFont(.footnote)
-                    .foregroundStyle(palette.secondary)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 13))
+                    .foregroundStyle(look.secondary)
+                    .lineLimit(1)
+                    .frame(minHeight: 17)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 6)
+        .padding(.leading, ExploreLook.leading)
+        .padding(.trailing, 20)
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
-// MARK: - 文本工具
+/// SwiftUI 按下动效，同参考页的 0.95／0.97 视觉反馈。
+struct ExplorePress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let scale: CGFloat
 
-enum ExploreBookText {
-    @MainActor
-    static func intro(_ book: Book) -> String? {
-        DiscoverRankRow.intro(book)
+    init(scale: CGFloat = 0.95) { self.scale = scale }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? scale : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: configuration.isPressed)
+    }
+}
+
+/// 封面沿用 BookOn 的缓存及书源请求头；书脊反光、规格与阴影独立于下载。
+struct ExploreReferenceCover: View {
+    struct Size {
+        let width: CGFloat
+        let height: CGFloat
+        let radius: CGFloat
+        let shadow: Double
+        let blur: CGFloat
+        let y: CGFloat
+
+        static let standard = Self(width: 156, height: 236, radius: 4, shadow: 0.22, blur: 8, y: 8)
+        static let compact = Self(width: 70.5, height: 104, radius: 3, shadow: 0.20, blur: 6, y: 5)
+        static let main = Self(width: 156, height: 236, radius: 4, shadow: 0.26, blur: 10, y: 8)
+        static let mini = Self(width: 74, height: 112, radius: 3.5, shadow: 0.22, blur: 6, y: 5)
+        static let chart = Self(width: 52, height: 75, radius: 3, shadow: 0.20, blur: 7, y: 6)
+        static let stackFront = Self(width: 122, height: 186, radius: 3.5, shadow: 0.48, blur: 14, y: 12)
+        static let stackRear = Self(width: 92, height: 140, radius: 3, shadow: 0.38, blur: 9, y: 8)
+        static let bentoFront = Self(width: 108, height: 168, radius: 3.5, shadow: 0.26, blur: 8, y: 8)
+        static let bentoMini = Self(width: 52, height: 79, radius: 2.5, shadow: 0.22, blur: 5, y: 4)
     }
 
-    static func kind(_ book: Book) -> String? {
-        let value = (book.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
-    }
+    @Environment(\.colorScheme) private var scheme
+    let book: Book?
+    let size: Size
 
-    static func meta(_ book: Book) -> String? {
-        ExploreFormat.metaLine(kind: book.kind, wordCount: book.wordCount)
+    var body: some View {
+        let look = ExploreLook(isDark: scheme == .dark)
+        let shape = RoundedRectangle(cornerRadius: size.radius)
+        ZStack(alignment: .leading) {
+            look.placeholder
+            if let book, let url = BookCoverLocation.url(for: book) {
+                DiscoverCoverImage(url: url, origin: book.origin)
+                    .id(url)
+                    .opacity(look.isDark ? 0.86 : 1)
+                LinearGradient(stops: [
+                    .init(color: .white.opacity(0.35), location: 0),
+                    .init(color: .black.opacity(0.18), location: 0.28),
+                    .init(color: .white.opacity(0.42), location: 0.55),
+                    .init(color: .black.opacity(0.08), location: 1)
+                ], startPoint: .leading, endPoint: .trailing)
+                .frame(width: 6)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(look.hairline, lineWidth: 0.5) }
+        .shadow(color: .black.opacity(look.isDark ? 0 : size.shadow), radius: size.blur, x: 0, y: size.y)
+        .accessibilityHidden(true)
     }
-
 }

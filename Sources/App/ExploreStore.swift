@@ -65,7 +65,7 @@ final class ExploreStore: ObservableObject {
         refreshing = true
         defer { refreshing = false }
         var seen = Set<String>()
-        let categories = boards.flatMap(\.displayedCategories).filter { category in
+        let categories = boards.flatMap(\.loadCategories).filter { category in
             (!onlyLoaded || books[category.key] != nil || failed.contains(category.key))
                 && seen.insert(category.key).inserted
         }

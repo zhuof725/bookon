@@ -2,50 +2,79 @@ import SwiftUI
 
 /// 探索页：用白鸟社风格模块展示用户已配置书源中的内容。
 struct ExploreView: View {
-    @ThemePalette private var palette
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var appStore: AppStore
-    @StateObject private var store: ExploreStore
+    @StateObject private var store = ExploreStore()
     @State private var sheet: ExploreSheet?
+    @State private var showsSections = false
 
     private enum ExploreSheet: Identifiable {
-        case add(String)
-        case manage
-        case edit(ExploreBoard)
+        case add(String), manage, template(String), edit(ExploreBoard)
         var id: String {
             switch self {
             case .add(let id): return "add-" + id
             case .manage: return "manage"
+            case .template(let id): return "template-" + id
             case .edit(let board): return "edit-" + board.id
             }
         }
     }
 
-    init() { _store = StateObject(wrappedValue: ExploreStore()) }
+    private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                if store.boards.isEmpty {
-                    emptyState
-                } else {
-                    ForEach(store.boards) { board in
-                        ExploreBoardCard(store: store, board: board,
-                                         onEdit: { sheet = .edit(board) },
-                                         onDelete: { remove(board) })
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ExploreHomeHeader {
+                        Button { setSections(!showsSections) } label: { ExploreHomePill(title: "分区") }
+                            .buttonStyle(ExplorePress(scale: 0.92))
+                            .opacity(store.boards.isEmpty ? 0.45 : 1)
+                            .disabled(store.boards.isEmpty)
+                            .accessibilityIdentifier("explore.sections.toggle")
+                        menuButton
                     }
-                    addCard
+                    if store.boards.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(store.boards) { board in
+                            ExploreBoardCard(store: store, board: board,
+                                             onEdit: { sheet = .edit(board) },
+                                             onDelete: { remove(board) })
+                                .id(board.id)
+                        }
+                    }
+                }
+                .padding(.bottom, 28) // 原生 TabView 已占底部安全区，不再重复预留网页浮栏。
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .refreshable { await store.refreshAll(onlyLoaded: true) }
+            .accessibilityHidden(showsSections)
+            .overlay(alignment: .topTrailing) {
+                if showsSections {
+                    ZStack(alignment: .topTrailing) {
+                        Color.clear.contentShape(Rectangle())
+                            .onTapGesture { setSections(false) }
+                            .accessibilityHidden(true)
+                        ExploreSectionPopover(boards: store.boards) { id in
+                            setSections(false)
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                                proxy.scrollTo(id, anchor: .top)
+                            }
+                        } onDismiss: {
+                            setSections(false)
+                        }
+                        .padding(.top, 54).padding(.trailing, 16)
+                    }
+                    .transition(.opacity)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
         }
-        .refreshable { await store.refreshAll(onlyLoaded: true) }
-        .foregroundStyle(palette.primary)
-        .background { AppThemeCanvas().ignoresSafeArea() }
+        .background { look.page.ignoresSafeArea() }
         .navigationTitle("探索")
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { menuButton } }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $sheet) { item in
             switch item {
             case .add(let id):
@@ -53,6 +82,9 @@ struct ExploreView: View {
                     .id(id).environmentObject(appStore)
             case .manage:
                 ExploreManageSheet(store: store).environmentObject(appStore)
+            case .template(let id):
+                ExploreWhitebirdPresetSheet { store.add($0) }
+                    .id(id).environmentObject(appStore)
             case .edit(let board):
                 ExploreBoardEditor(board: board) { store.update($0.first ?? board) }
                     .environmentObject(appStore)
@@ -61,57 +93,41 @@ struct ExploreView: View {
         .accessibilityIdentifier("explore.page")
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "square.stack.3d.up")
-                .font(.system(size: 40, weight: .light)).foregroundStyle(palette.secondary)
-            Text("还没有探索模块").appFont(.system(size: 19, weight: .semibold))
-            Text("添加模块并选择现有书源中的发现分类。")
-                .appFont(.system(size: 13)).foregroundStyle(palette.secondary)
-                .multilineTextAlignment(.center).lineSpacing(3)
-            Button { sheet = .add(UUID().uuidString) } label: {
-                Text("添加模块").appFont(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.onAccent).padding(.horizontal, 24).frame(height: 42)
-                    .background { Capsule().fill(palette.accent) }
-            }
-            .buttonStyle(.plain).accessibilityIdentifier("explore.empty.primary")
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, AppLayout.gapXL).padding(.vertical, AppLayout.gapXL)
+    private func setSections(_ value: Bool) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { showsSections = value }
     }
 
-    private var addCard: some View {
-        Button { sheet = .add(UUID().uuidString) } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 12, weight: .semibold))
-                Text("添加模块").appFont(.system(size: 14, weight: .medium))
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("还没有探索模块").font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(look.title)
+            Text("选用首页模板，给栏目绑定你的书源分类。")
+                .font(.system(size: 13)).foregroundStyle(look.secondary)
+            Button { sheet = .template(UUID().uuidString) } label: {
+                ExploreHomePill(title: "使用首页模板")
             }
-            .foregroundStyle(palette.secondary).frame(maxWidth: .infinity).frame(height: 48)
-            .background {
-                RoundedRectangle(cornerRadius: AppLayout.radiusCard, style: .continuous)
-                    .strokeBorder(palette.border.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-            }
-            .contentShape(Rectangle())
+            .buttonStyle(ExplorePress(scale: 0.92))
+            .accessibilityIdentifier("explore.empty.primary")
         }
-        .buttonStyle(.plain).accessibilityIdentifier("explore.addCard")
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, ExploreLook.leading)
+        .padding(.vertical, 24)
     }
 
     private var menuButton: some View {
         Menu {
+            Button { sheet = .template(UUID().uuidString) } label: {
+                Label("白鸟社首页模板", systemImage: "square.stack.3d.up")
+            }
             Button { sheet = .add(UUID().uuidString) } label: { Label("添加模块", systemImage: "plus") }
             Button { sheet = .manage } label: { Label("管理模块", systemImage: "slider.horizontal.3") }
             Divider()
             Button { Task { await store.refreshAll() } } label: {
                 Label("刷新全部", systemImage: "arrow.clockwise")
             }
+            .disabled(store.refreshing || store.boards.isEmpty)
         } label: {
-            HStack(spacing: 4) {
-                Text("管理").appFont(.system(size: 14, weight: .medium))
-                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
-            }
-            .foregroundStyle(palette.primary).padding(.horizontal, 12).frame(height: 34)
-            .background { Capsule().stroke(palette.border.opacity(0.6), lineWidth: 1) }
-            .contentShape(Capsule())
+            ExploreHomePill(title: "管理")
         }
         .accessibilityIdentifier("explore.menu")
     }

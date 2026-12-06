@@ -7,18 +7,18 @@ struct ExploreBoardEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var draft: ExploreBoard
-    @State private var isNew: Bool
     @State private var splitByCategory = false
     @State private var tagsText: String
     @State private var showSourcePicker = false
 
+    private let isNew: Bool
     private let onSave: ([ExploreBoard]) -> Void
 
     init(board: ExploreBoard?, onSave: @escaping ([ExploreBoard]) -> Void) {
         let value = board ?? ExploreBoard()
         _draft = State(initialValue: value)
-        _isNew = State(initialValue: board == nil)
         _tagsText = State(initialValue: ExploreFormat.tagText(value.tags))
+        isNew = board == nil
         self.onSave = onSave
     }
 
@@ -38,7 +38,7 @@ struct ExploreBoardEditor: View {
                 } header: {
                     Text("版式")
                 } footer: {
-                    Text("「题材分组」会为每个分类各建一个横向书架；其它版式使用第一个分类。")
+                    Text("编辑精选、题材分组和类型列表按顺序展示全部所选分类；其余版式只展示首个有效分类。")
                         .appFont(.caption)
                 }
 
@@ -57,20 +57,26 @@ struct ExploreBoardEditor: View {
                 } header: {
                     Text("分类")
                 } footer: {
-                    Text(draft.categories.isEmpty ? "至少选一个书源发现分类。" : "上下箭头调整顺序，左滑删除；第一个分类是主内容。")
+                    Text(categoryHint)
                         .appFont(.caption)
                 }
 
-                Section("显示") {
-                    Stepper(value: $draft.count, in: 1...30) {
-                        Text(draft.layout == .genreStack ? "每组显示 \(draft.count) 本" : "显示 \(draft.count) 本")
-                            .appFont(.body)
-                    }
-                    if draft.layout.usesSubtitle {
-                        TextField(draft.layout.placeholderSubtitle ?? "副标题", text: $draft.subtitle)
-                            .appFont(.body)
-                        TextField("标签，用逗号分隔", text: $tagsText)
-                            .appFont(.body)
+                if let range = draft.layout.previewCountRange {
+                    Section("显示") {
+                        Stepper(value: Binding(get: { draft.previewCount }, set: { draft.count = $0 }), in: range) {
+                            Text(previewLabel)
+                                .appFont(.body)
+                        }
+                        if draft.layout.usesSubtitle {
+                            TextField("副标题（选填）", text: $draft.subtitle)
+                                .appFont(.body)
+                                .accessibilityIdentifier("explore.editor.subtitle")
+                        }
+                        if draft.layout == .editorial {
+                            TextField("眉标（使用首个标签）", text: $tagsText)
+                                .appFont(.body)
+                                .accessibilityIdentifier("explore.editor.tags")
+                        }
                     }
                 }
 
@@ -175,7 +181,7 @@ struct ExploreBoardEditor: View {
             .buttonStyle(.plain)
             .disabled(index >= draft.categories.count - 1)
             .accessibilityLabel("将\(category.title)下移")
-            if draft.layout != .genreStack, index == 0 {
+            if !draft.layout.usesAllCategories, !category.isEmpty, category.id == draft.moreCategory?.id {
                 Text("主")
                     .appFont(.system(size: 10, weight: .semibold))
                     .foregroundStyle(palette.secondary)
@@ -183,6 +189,23 @@ struct ExploreBoardEditor: View {
                     .padding(.vertical, 2)
                     .background { Capsule().fill(palette.selection.opacity(0.55)) }
             }
+        }
+    }
+
+    private var categoryHint: String {
+        guard !draft.visibleCategories.isEmpty else { return "至少选一个书源发现分类。" }
+        let reorder = "用上下箭头调整顺序，左滑删除。"
+        if draft.layout.usesAllCategories || (isNew && splitByCategory) { return reorder }
+        return reorder + "仅展示首个有效分类；其余分类会保留。"
+    }
+
+    private var previewLabel: String {
+        let count = draft.previewCount
+        switch draft.layout {
+        case .editorial: return "每张专题卡叠放 \(count) 个封面（最多 5 个）"
+        case .genreStack: return "每组预览 \(count) 本"
+        case .chart: return "预览 \(count) 个榜单条目"
+        default: return "预览 \(count) 本"
         }
     }
 
@@ -195,9 +218,9 @@ struct ExploreBoardEditor: View {
 
     /// 换版式时，数量如果还是旧版式的默认值，就跟着换成新版式的默认值。
     private func select(_ layout: ExploreLayout) {
-        let wasDefault = draft.count == draft.layout.defaultCount
+        let wasDefault = draft.layout.previewCountRange != nil && draft.count == draft.layout.defaultCount
         draft.layout = layout
-        if wasDefault { draft.count = layout.defaultCount }
+        if wasDefault, layout.previewCountRange != nil { draft.count = layout.defaultCount }
     }
 
     private func save() {
@@ -234,7 +257,13 @@ struct ExploreSourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
+    let allowsMultiple: Bool
     let onConfirm: ([ExploreCategory]) -> Void
+
+    init(allowsMultiple: Bool = true, onConfirm: @escaping ([ExploreCategory]) -> Void) {
+        self.allowsMultiple = allowsMultiple
+        self.onConfirm = onConfirm
+    }
 
     private var sources: [BookSource] {
         let all = DiscoverCatalog.explorableSources(appStore.sources)
@@ -258,6 +287,7 @@ struct ExploreSourcePicker: View {
                     ForEach(sources) { source in
                         NavigationLink {
                             ExploreCategoryPicker(source: source,
+                                                  allowsMultiple: allowsMultiple,
                                                   onConfirm: { categories in
                                 onConfirm(categories)
                                 dismiss()
@@ -310,9 +340,9 @@ struct ExploreSourcePicker: View {
 
 struct ExploreCategoryPicker: View {
     @ThemePalette private var palette
-    @Environment(\.dismiss) private var dismiss
 
     let source: BookSource
+    let allowsMultiple: Bool
     let onConfirm: ([ExploreCategory]) -> Void
 
     @State private var categories: [ExploreCategory] = []
@@ -373,7 +403,7 @@ struct ExploreCategoryPicker: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
-                if !categories.isEmpty {
+                if allowsMultiple, !categories.isEmpty {
                     Button(selected.count == categories.count ? "清空" : "全选") {
                         if selected.count == categories.count {
                             selected.removeAll()
@@ -385,10 +415,8 @@ struct ExploreCategoryPicker: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("添加 \(selected.count) 个") {
-                    let picked = categories.filter { selected.contains($0.id) }
-                    onConfirm(picked)
-                    dismiss()
+                Button(allowsMultiple ? "添加 \(selected.count) 个" : "选择") {
+                    onConfirm(categories.filter { selected.contains($0.id) })
                 }
                 .disabled(selected.isEmpty)
             }
@@ -400,8 +428,10 @@ struct ExploreCategoryPicker: View {
     private func toggle(_ category: ExploreCategory) {
         if selected.contains(category.id) {
             selected.remove(category.id)
-        } else {
+        } else if allowsMultiple {
             selected.insert(category.id)
+        } else {
+            selected = [category.id]
         }
     }
 
@@ -443,7 +473,8 @@ struct ExploreCategoryPicker: View {
                                          title: title.isEmpty ? "分类 \(index)" : title))
         }
         categories = built
-        if selected.isEmpty, let first = built.first {
+        selected.formIntersection(built.map(\.id))
+        if allowsMultiple, selected.isEmpty, let first = built.first {
             selected = [first.id]
         }
         loading = false

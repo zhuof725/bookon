@@ -1,0 +1,50 @@
+name: ExploreVisual
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    GENERATE_INFOPLIST_FILE: YES
+    CODE_SIGNING_ALLOWED: NO
+targets:
+  ExploreVisualHost:
+    type: application
+    platform: iOS
+    sources:
+      - path: Host.swift
+      - path: ../../Sources/App/ExploreAtoms.swift
+      - path: ../../Sources/App/ExploreShelfModules.swift
+      - path: ../../Sources/App/ExploreEditorialModule.swift
+      - path: ../../Sources/Models/BookCoverLocation.swift
+      - path: ../../Sources/Models/Models.swift
+      - path: ../../Sources/Models/AnyJSONValue.swift
+      - path: ../../Sources/Engine/ExploreBoard.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.legado.explorevisualhost
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        ENABLE_TESTABILITY: YES
+  ExploreVisualTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ExploreVisualTests.swift
+    dependencies:
+      - target: ExploreVisualHost
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.legado.explorevisualtests
+        BUNDLE_LOADER: $(TEST_HOST)
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/ExploreVisualHost.app/ExploreVisualHost
+schemes:
+  ExploreVisual:
+    build:
+      targets:
+        ExploreVisualHost: all
+        ExploreVisualTests: [test]
+    test:
+      targets:
+        - ExploreVisualTests

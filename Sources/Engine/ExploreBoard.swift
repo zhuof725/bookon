@@ -1,8 +1,8 @@
 import Foundation
 
-/// 探索页只提供六种白鸟社风格模块；纯数据逻辑可离线回归。
+/// 探索页的白鸟社风格版式；raw value 用于持久化。
 enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
-    case editorial, compactRow, bookCarousel, asymmetricShelf, chart, genreStack
+    case editorial, compactRow, bookCarousel, asymmetricShelf, chart, genreStack, categoryList
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -12,16 +12,18 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .asymmetricShelf: return "主推书单"
         case .chart: return "热读榜"
         case .genreStack: return "题材分组"
+        case .categoryList: return "类型"
         }
     }
     var detail: String {
         switch self {
-        case .editorial: return "大封面主推 + 横向精选书架"
-        case .compactRow: return "紧凑封面横向书架"
+        case .editorial: return "横滑专题卡：三封面叠放与五封面拼图交替"
+        case .compactRow: return "横向滑动的紧凑封面书架"
         case .bookCarousel: return "横向滑动的大封面书单"
-        case .asymmetricShelf: return "一张主推卡 + 下方双列精选"
-        case .chart: return "纵向编号榜单，展示封面与简介"
-        case .genreStack: return "多个发现分类依次展示为书架"
+        case .asymmetricShelf: return "左侧大封面，右侧每列叠放两张小封面"
+        case .chart: return "每列三本，横滑浏览连续编号榜单"
+        case .genreStack: return "每个分类各有一组横向书架"
+        case .categoryList: return "每个分类一行链接，点开才加载书单"
         }
     }
     var symbol: String {
@@ -32,22 +34,34 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
         case .asymmetricShelf: return "rectangle.split.2x2"
         case .chart: return "chart.bar.xaxis"
         case .genreStack: return "square.stack.3d.up"
+        case .categoryList: return "list.bullet"
         }
     }
-    var usesSubtitle: Bool { self == .editorial || self == .asymmetricShelf }
+    var usesAllCategories: Bool {
+        switch self {
+        case .editorial, .genreStack, .categoryList: return true
+        case .compactRow, .bookCarousel, .asymmetricShelf, .chart: return false
+        }
+    }
+    var usesSubtitle: Bool {
+        switch self {
+        case .editorial, .compactRow, .bookCarousel, .asymmetricShelf, .chart: return true
+        case .genreStack, .categoryList: return false
+        }
+    }
     var defaultCount: Int {
         switch self {
-        case .editorial: return 6
+        case .editorial, .asymmetricShelf: return 5
         case .compactRow, .bookCarousel, .genreStack: return 8
-        case .asymmetricShelf: return 5
         case .chart: return 10
+        case .categoryList: return 1 // 配置仍保留 count 字段，链接列表不使用它。
         }
     }
-    var placeholderSubtitle: String? {
+    var previewCountRange: ClosedRange<Int>? {
         switch self {
-        case .editorial: return "编辑精选"
-        case .asymmetricShelf: return "本周精选推荐"
-        default: return nil
+        case .editorial: return 1...5
+        case .categoryList: return nil
+        default: return 1...30
         }
     }
 
@@ -66,6 +80,7 @@ enum ExploreLayout: String, Codable, CaseIterable, Identifiable {
     /// 根据书源分类名选择展示方式，不调用 AI 服务。
     static func suggested(forCategory title: String) -> ExploreLayout {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name == "类型" { return .categoryList }
         if ["题材分组", "分类书架", "分组书架"].contains(where: { name.contains($0) }) { return .genreStack }
         if ["主推书单", "主推推荐"].contains(where: { name.contains($0) }) { return .asymmetricShelf }
         if ["榜", "排行", "排名"].contains(where: { name.contains($0) }) { return .chart }
@@ -106,7 +121,7 @@ struct ExploreCategory: Codable, Hashable, Identifiable {
     }
 }
 
-/// 一张探索模块卡片。题材分组逐类展示，其他版式使用第一个有效分类。
+/// 一张探索模块的配置，只保存书源分类引用与显示选项。
 struct ExploreBoard: Codable, Hashable, Identifiable {
     var id: String
     /// 自定义标题；留空使用默认标题。
@@ -115,9 +130,9 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
     var subtitle: String
     var layout: ExploreLayout
     var categories: [ExploreCategory]
-    /// 展示数量（不是全部书单的数量，「更多」里是完整列表）。
+    /// 保存的预览数量。实际显示上限由 previewCount 按当前版式决定。
     var count: Int
-    /// 卡片展示用的自定义标签。
+    /// 卡片展示用的自定义标签；编辑精选使用首项作眉标。
     var tags: [String]
 
     init(id: String = UUID().uuidString,
@@ -139,33 +154,44 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
     var displayTitle: String {
         let custom = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !custom.isEmpty { return custom }
-        if layout == .editorial || layout == .chart || layout == .genreStack {
-            return layout.title
-        }
+        if layout.usesAllCategories || layout == .chart { return layout.title }
         if let first = visibleCategories.first, !first.title.isEmpty { return first.title }
         return layout.title
     }
 
-    /// 副标题：用户填的优先，否则用版式默认文案；再没有就不显示。
+    /// 只在支持副标题的版式显示用户填写的文本；隐藏不会删除配置。
     var displaySubtitle: String? {
+        guard layout.usesSubtitle else { return nil }
         let custom = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !custom.isEmpty { return custom }
-        return layout.placeholderSubtitle
+        return custom.isEmpty ? nil : custom
     }
 
-    /// 真正能加载的分类（去掉空地址）。
+    /// 实际的封面/条目预览数量（专题卡每个分类最多五个封面）。
+    var previewCount: Int {
+        guard let range = layout.previewCountRange else { return 0 }
+        return min(max(count, range.lowerBound), range.upperBound)
+    }
+
+    /// 去掉空地址，保留用户配置的分类顺序。
     var visibleCategories: [ExploreCategory] {
         categories.filter { !$0.isEmpty }
     }
 
-    /// 题材分组用全部有效分类；其他版式只展示首分类。
+    /// 编辑精选、题材分组和类型列表按顺序展示全部有效分类。
     var displayedCategories: [ExploreCategory] {
         let valid = visibleCategories
-        return layout == .genreStack ? valid : Array(valid.prefix(1))
+        if !layout.usesAllCategories { return Array(valid.prefix(1)) }
+        var seen = Set<String>()
+        return valid.filter { seen.insert($0.id).inserted }
     }
 
-    /// 单分类版式的「更多」目标。
-    var moreCategory: ExploreCategory? { visibleCategories.first }
+    /// 首页需要加载书单的分类。类型列表只有链接，点击时再加载目标书单。
+    var loadCategories: [ExploreCategory] {
+        layout == .categoryList ? [] : displayedCategories
+    }
+
+    /// 单分类版式的「更多」目标；多分类版式各自提供入口。
+    var moreCategory: ExploreCategory? { layout.usesAllCategories ? nil : displayedCategories.first }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, subtitle, layout, categories, count, tags
@@ -183,6 +209,71 @@ struct ExploreBoard: Codable, Hashable, Identifiable {
         let stored = (try? c.decode(Int.self, forKey: .count)) ?? layout.defaultCount
         count = min(max(stored, 1), 30)
         tags = (try? c.decode([String].self, forKey: .tags)) ?? []
+    }
+}
+
+/// 可选首页模板。这里只定义版式和顺序，书源分类由用户逐节绑定。
+enum ExploreWhitebirdPreset {
+    enum Role: String, CaseIterable, Identifiable {
+        case featured, updates, popular, staffPicks, romance, chart, completed, genres, types
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .featured: return "精选推荐"
+            case .updates: return "连载更新"
+            case .popular: return "热门必读"
+            case .staffPicks: return "编辑精选与口碑佳作"
+            case .romance: return "心动恋爱与纯爱佳作"
+            case .chart: return "全站热读榜"
+            case .completed: return "全卷完结"
+            case .genres: return "按题材探索畅销漫画"
+            case .types: return "类型"
+            }
+        }
+
+        /// 固定栏目文案，不是书源返回的简介。
+        var subtitle: String {
+            switch self {
+            case .updates: return "近期最新连载话与单行本更新"
+            case .popular: return "探索当前最受欢迎的人气佳作"
+            case .staffPicks: return "分镜叙事与读者口碑俱佳的代表作"
+            case .romance: return "校园纯爱、宫廷罗曼史与人气耽美百合精选"
+            case .chart: return "近期高人气漫画热度排行"
+            case .completed: return "已完结长篇经典，从第一卷一口气读到大结局"
+            case .featured, .genres, .types: return ""
+            }
+        }
+
+        var layout: ExploreLayout {
+            switch self {
+            case .featured: return .editorial
+            case .updates, .staffPicks: return .compactRow
+            case .popular, .completed: return .bookCarousel
+            case .romance: return .asymmetricShelf
+            case .chart: return .chart
+            case .genres: return .genreStack
+            case .types: return .categoryList
+            }
+        }
+    }
+
+    /// 空绑定跳过；不改动现有板块，也不补造书源分类或书目。
+    static func boards(bindings: [Role: [ExploreCategory]]) -> [ExploreBoard] {
+        Role.allCases.compactMap { role in
+            var seen = Set<String>()
+            let valid = (bindings[role] ?? []).filter { !$0.isEmpty && seen.insert($0.id).inserted }
+            let categories = role.layout.usesAllCategories ? valid : Array(valid.prefix(1))
+            guard !categories.isEmpty else { return nil }
+            let count: Int? = switch role {
+            case .romance: 13
+            case .chart: 24
+            default: nil
+            }
+            return ExploreBoard(title: role.title, subtitle: role.subtitle, layout: role.layout,
+                                categories: categories, count: count)
+        }
     }
 }
 
