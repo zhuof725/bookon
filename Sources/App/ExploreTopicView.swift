@@ -10,6 +10,7 @@ struct ExploreTopicView: View {
     let subtitle: String?
     let tags: [String]
     let style: ExploreEditorialStyle
+    let palette: ExploreTopicPalette
 
     private var metadata: String? {
         var seen = Set<String>()
@@ -19,42 +20,39 @@ struct ExploreTopicView: View {
     }
 
     var body: some View {
-        ExploreTopicContent(style: style, title: category.title, subtitle: subtitle,
+        ExploreTopicContent(style: style, palette: palette, title: category.title, subtitle: subtitle,
                             metadata: metadata, books: store.books(for: category) ?? []) {
             topicTail
         }
-        .overlay(alignment: .top) { chrome }
-        .background { ExploreLook(isDark: scheme == .dark).page.ignoresSafeArea() }
-        .navigationTitle(category.title)
-        .toolbar(.hidden, for: .navigationBar)
+        .modifier(ExploreTopicChrome(style: style, palette: palette, back: { backButton }, options: { menuButton }))
         .task(id: category.key) { await store.load(category) }
     }
 
-    private var chrome: some View {
-        HStack(spacing: 0) {
-            Button { dismiss() } label: {
-                ExploreCircleControl(symbol: "chevron.backward", tinted: style == .stack)
-            }
-            .buttonStyle(ExplorePress(scale: 0.95))
-            .accessibilityLabel("返回探索")
-            .accessibilityIdentifier("explore.topic.detail.back")
-            Spacer(minLength: 8)
-            Menu {
-                Button {
-                    Task { await store.load(category, force: true) }
-                } label: {
-                    Label("刷新专题", systemImage: "arrow.clockwise")
-                }
-                .disabled(store.isLoading(category))
-            } label: {
-                ExploreCircleControl(symbol: "ellipsis", tinted: style == .stack)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("专题选项")
-            .accessibilityIdentifier("explore.topic.detail.menu")
+    private var controlTint: Color? { style == .stack ? palette.control : nil }
+
+    private var backButton: some View {
+        Button { dismiss() } label: {
+            ExploreCircleControl(symbol: "chevron.backward", tint: controlTint)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 6)
+        .buttonStyle(ExplorePress(scale: 0.95))
+        .accessibilityLabel("返回探索")
+        .accessibilityIdentifier("explore.topic.detail.back")
+    }
+
+    private var menuButton: some View {
+        Menu {
+            Button {
+                Task { await store.load(category, force: true) }
+            } label: {
+                Label("刷新专题", systemImage: "arrow.clockwise")
+            }
+            .disabled(store.isLoading(category))
+        } label: {
+            ExploreCircleControl(symbol: "ellipsis", tint: controlTint)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("专题选项")
+        .accessibilityIdentifier("explore.topic.detail.menu")
     }
 
     @ViewBuilder private var topicTail: some View {

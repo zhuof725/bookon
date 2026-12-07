@@ -80,15 +80,13 @@ final class ExploreVisualTests: XCTestCase {
     }
 
     @MainActor func testStackTopicFanAndBookRows() async throws {
-        let keys: Set<String> = ["topic-back", "topic-0-wide", "topic-1-narrow", "topic-0-row"]
+        let keys: Set<String> = ["topic-0-wide", "topic-1-narrow", "topic-0-row"]
         let frames = try await capture(.topicStack, name: "Stack topic detail", keys: keys)
-        let back = try XCTUnwrap(frames["topic-back"])
         let front = try XCTUnwrap(frames["topic-0-wide"])
         let rear = try XCTUnwrap(frames["topic-1-narrow"])
         let row = try XCTUnwrap(frames["topic-0-row"])
-        XCTAssertEqual(back.size, CGSize(width: 44, height: 44))
         XCTAssertEqual(front.midX, ExploreFixture.width / 2, accuracy: 0.5)
-        XCTAssertGreaterThan(front.minY, back.maxY)
+        XCTAssertGreaterThanOrEqual(front.minY, 10)
         XCTAssertGreaterThan(rear.minY, front.minY)
         XCTAssertEqual(rear.maxY, front.maxY, accuracy: 0.5)
         XCTAssertGreaterThan(row.minY, front.maxY)
@@ -96,20 +94,92 @@ final class ExploreVisualTests: XCTestCase {
     }
 
     @MainActor func testBentoTopicKeepsFeaturedPairOverGrid() async throws {
-        let keys: Set<String> = ["topic-back", "topic-0-wide", "topic-1-wide", "topic-2-wide", "topic-3-wide"]
+        let keys: Set<String> = ["topic-0-wide", "topic-1-wide", "topic-2-wide", "topic-3-wide"]
         let frames = try await capture(.topicBento, name: "Bento topic detail", keys: keys)
-        let back = try XCTUnwrap(frames["topic-back"])
         let first = try XCTUnwrap(frames["topic-0-wide"])
         let second = try XCTUnwrap(frames["topic-1-wide"])
         let third = try XCTUnwrap(frames["topic-2-wide"])
         let fourth = try XCTUnwrap(frames["topic-3-wide"])
-        XCTAssertGreaterThan(first.minY, back.maxY)
+        XCTAssertGreaterThan(first.minY, 8)
         XCTAssertEqual(first.minY, second.minY, accuracy: 0.5)
         XCTAssertEqual(first.width, second.width, accuracy: 0.5)
         XCTAssertEqual(first.minX, third.minX, accuracy: 0.5)
         XCTAssertEqual(second.minX, fourth.minX, accuracy: 0.5)
         XCTAssertGreaterThan(second.minX, first.maxX)
         XCTAssertGreaterThan(third.minY, first.maxY)
+    }
+
+    @MainActor func testStackTopicNavbarCoversStatusAreaWhileScrolling() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: \.isKeyWindow)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .light
+        let probe = ExploreTopicNavProbe()
+        let opened = expectation(description: "Topic destination is visible")
+        let scrolled = expectation(description: "End of topic has scrolled into view")
+        var frames: [String: CGRect] = [:]
+        var didOpen = false
+        var didScroll = false
+        let host = UIHostingController(rootView: ExploreTopicNavFixture(probe: probe) { update in
+            frames = update
+            if update["topic-viewport"] != nil && update["topic-0-wide"] != nil && !didOpen {
+                didOpen = true
+                opened.fulfill()
+            }
+            if probe.showTail, let viewport = update["topic-viewport"], let tail = update["topic-tail"],
+               tail.intersects(viewport), !didScroll {
+                didScroll = true
+                scrolled.fulfill()
+            }
+        })
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        window.layoutIfNeeded()
+        probe.open = true
+        await fulfillment(of: [opened], timeout: 6)
+        try await Task.sleep(for: .milliseconds(450))
+        let safeTop = window.safeAreaInsets.top
+        XCTAssertGreaterThan(safeTop, 24, "Fixture must keep the native status-bar safety region")
+        let viewport = try XCTUnwrap(frames["topic-viewport"])
+        let first = try XCTUnwrap(frames["topic-0-wide"])
+        XCTAssertGreaterThan(first.minY, viewport.minY)
+        try assertBlueHeader(in: window, safeTop: safeTop, name: "Topic with colored status bar")
+
+        probe.showTail = true
+        await fulfillment(of: [scrolled], timeout: 6)
+        let scrolledViewport = try XCTUnwrap(frames["topic-viewport"])
+        XCTAssertEqual(scrolledViewport.minY, viewport.minY, accuracy: 1)
+        try assertBlueHeader(in: window, safeTop: safeTop, name: "Topic after scrolling")
+    }
+
+    @MainActor private func assertBlueHeader(in window: UIWindow, safeTop: CGFloat, name: String) throws {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let attachment = XCTAttachment(image: image)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let artwork = try XCTUnwrap(image.cgImage)
+        let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        // Test away from the status glyphs, notch, toolbar buttons and their shadows.
+        for point in [CGPoint(x: 16, y: safeTop * 0.3), CGPoint(x: window.bounds.midX, y: safeTop + 10)] {
+            let cell = try XCTUnwrap(artwork.cropping(to: CGRect(origin: point, size: CGSize(width: 1, height: 1))))
+            var rgb = [UInt8](repeating: 0, count: 4)
+            try rgb.withUnsafeMutableBytes { buffer in
+                let sample = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                    bitsPerComponent: 8, bytesPerRow: 4, space: sRGB,
+                    bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+                sample.draw(cell, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            for (channel, expected) in zip(rgb.prefix(3), [0x35, 0x67, 0x80]) {
+                XCTAssertEqual(Double(channel), Double(expected), accuracy: 13, "Unexpected header backing at \(point): \(rgb)")
+            }
+        }
     }
 
     private func check(_ frame: CGRect, x: CGFloat, width: CGFloat, height: CGFloat,

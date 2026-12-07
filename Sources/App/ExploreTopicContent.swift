@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// The parent owns navigation and chrome. Keep the scroll view aligned to the
-/// safe-area viewport and overlay the 44 pt controls at y = 6. The stack fan
-/// starts at y = 61 on teal; the bento title starts at y = 56 on the page color.
+/// 只滚动专题正文；上方固定导航占用系统安全区，不覆盖书目或标题。
 struct ExploreTopicContent<Tail: View>: View {
     let style: ExploreEditorialStyle
+    let palette: ExploreTopicPalette
     let title: String
     let subtitle: String?
     let metadata: String?
@@ -16,7 +15,6 @@ struct ExploreTopicContent<Tail: View>: View {
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
     private var secondary: Color { look.isDark ? look.secondary : ExploreLook.rgb(0x68686d) }
     private var warmCaption: Color { ExploreLook.rgb(0xffe1d5) }
-    private var chromeClearance: CGFloat { 61 }
 
     var body: some View {
         GeometryReader { geometry in
@@ -45,6 +43,7 @@ struct ExploreTopicContent<Tail: View>: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 24)
             }
+            .clipped()
             .accessibilityIdentifier(style == .stack ? "explore.topic.detail.stack" : "explore.topic.detail.bento")
         }
         .background(look.page)
@@ -69,7 +68,7 @@ struct ExploreTopicContent<Tail: View>: View {
                 if let metadata = nonblank(metadata) {
                     Text(metadata)
                         .font(.subheadline)
-                        .foregroundStyle(ExploreLook.rgb(0xcdeee4))
+                        .foregroundStyle(palette.caption)
                 }
             }
             .multilineTextAlignment(.center)
@@ -81,13 +80,10 @@ struct ExploreTopicContent<Tail: View>: View {
         }
         .foregroundStyle(.white)
         .frame(width: width)
-        .padding(.top, chromeClearance)
+        .padding(.top, 11)
         .padding(.bottom, 26)
         .frame(maxWidth: .infinity)
-        .background {
-            LinearGradient(colors: [ExploreLook.rgb(0x416a5f), ExploreLook.rgb(0x27463d)],
-                           startPoint: .top, endPoint: .bottom)
-        }
+        .background { palette.gradient }
     }
 
     private func coverFan(width: CGFloat) -> some View {
@@ -192,7 +188,7 @@ struct ExploreTopicContent<Tail: View>: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(width: width, alignment: .leading)
-        .padding(.top, 56)
+        .padding(.top, 8)
         .padding(.bottom, 18)
         .frame(maxWidth: .infinity)
     }

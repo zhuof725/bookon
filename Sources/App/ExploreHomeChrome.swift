@@ -53,24 +53,24 @@ struct ExploreCircleControl: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceTransparency) private var solid
     let symbol: String
-    var tinted = false
+    var tint: Color? = nil
 
     var body: some View {
         let look = ExploreLook(isDark: scheme == .dark)
         Image(systemName: symbol)
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(tinted ? Color.white : look.title)
+            .foregroundStyle(tint == nil ? look.title : .white)
             .frame(width: 44, height: 44)
             .background {
-                if tinted {
-                    Circle().fill(ExploreLook.rgb(0x367e6d))
+                if let tint {
+                    Circle().fill(tint)
                 } else if solid {
                     Circle().fill(look.panel)
                 } else {
                     Circle().fill(.regularMaterial)
                 }
             }
-            .overlay { Circle().strokeBorder(tinted ? .white.opacity(0.16) : look.hairline, lineWidth: 0.75) }
+            .overlay { Circle().strokeBorder(tint == nil ? look.hairline : .white.opacity(0.16), lineWidth: 0.75) }
             .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.13), radius: 5, y: 2)
             .contentShape(Circle())
     }

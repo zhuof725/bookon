@@ -4,6 +4,33 @@ enum ExploreEditorialStyle: Equatable {
     case stack, bento
 }
 
+/// 首页叠封面卡、对应详情头图和顶部导航共用一组颜色。
+struct ExploreTopicPalette {
+    private typealias Swatches = (top: UInt32, middle: UInt32, bottom: UInt32, caption: UInt32, control: UInt32)
+    private static let palettes: [Swatches] = [
+        (0x356780, 0x2c5268, 0x234254, 0xcdeeff, 0x41768f),
+        (0x3f6e60, 0x33594d, 0x2b4c42, 0xc8f5e6, 0x477b6d),
+        (0x6b4e4c, 0x613d3b, 0x542f2d, 0xffd8d1, 0x815c59),
+        (0x5d4766, 0x4e3857, 0x422e4a, 0xead6ff, 0x715779),
+        (0x43627a, 0x365066, 0x2d4457, 0xcbe7fc, 0x4d718c)
+    ]
+
+    private let swatches: Swatches
+
+    init(index: Int) { swatches = Self.palettes[max(0, index) % Self.palettes.count] }
+
+    var top: Color { ExploreLook.rgb(swatches.top) }
+    var caption: Color { ExploreLook.rgb(swatches.caption) }
+    var control: Color { ExploreLook.rgb(swatches.control) }
+    var gradient: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: top, location: 0),
+            .init(color: ExploreLook.rgb(swatches.middle), location: 0.55),
+            .init(color: ExploreLook.rgb(swatches.bottom), location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+    }
+}
+
 /// 240×320 专题卡：叠封面和拼图交替，每张卡指向一个 BookOn 书源分类。
 struct ExploreEditorialTopicCard: View {
     @Environment(\.colorScheme) private var scheme
@@ -12,22 +39,11 @@ struct ExploreEditorialTopicCard: View {
     let subtitle: String?
     let kicker: String?
     let style: ExploreEditorialStyle
-    let paletteIndex: Int
+    let palette: ExploreTopicPalette
 
     private var isStack: Bool { style == .stack }
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
-    private static let palettes: [(top: UInt32, middle: UInt32, bottom: UInt32, caption: UInt32)] = [
-        (0x356780, 0x2c5268, 0x234254, 0xcdeeff),
-        (0x3f6e60, 0x33594d, 0x2b4c42, 0xc8f5e6),
-        (0x6b4e4c, 0x613d3b, 0x542f2d, 0xffd8d1),
-        (0x5d4766, 0x4e3857, 0x422e4a, 0xead6ff),
-        (0x43627a, 0x365066, 0x2d4457, 0xcbe7fc)
-    ]
-
-    private var colors: (top: UInt32, middle: UInt32, bottom: UInt32, caption: UInt32) {
-        Self.palettes[max(0, paletteIndex) % Self.palettes.count]
-    }
-    private var captionColor: Color { isStack ? ExploreLook.rgb(colors.caption) : look.secondary }
+    private var captionColor: Color { isStack ? palette.caption : look.secondary }
     private var titleColor: Color { isStack ? .white : look.title }
 
     var body: some View {
@@ -43,11 +59,7 @@ struct ExploreEditorialTopicCard: View {
         .frame(width: 240, height: 320)
         .background {
             if isStack {
-                LinearGradient(stops: [
-                    .init(color: ExploreLook.rgb(colors.top), location: 0),
-                    .init(color: ExploreLook.rgb(colors.middle), location: 0.55),
-                    .init(color: ExploreLook.rgb(colors.bottom), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
+                palette.gradient
             } else {
                 look.panel
             }

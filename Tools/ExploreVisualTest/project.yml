@@ -18,6 +18,7 @@ targets:
       - path: ../../Sources/App/ExploreShelfModules.swift
       - path: ../../Sources/App/ExploreEditorialModule.swift
       - path: ../../Sources/App/ExploreTopicContent.swift
+      - path: ../../Sources/App/ExploreTopicChrome.swift
       - path: ../../Sources/App/ExploreHomeChrome.swift
       - path: ../../Sources/Models/BookCoverLocation.swift
       - path: ../../Sources/Models/Models.swift

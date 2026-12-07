@@ -82,15 +82,17 @@ struct ExploreBoardCard: View {
                 let covers = Array((store.books(for: category) ?? []).prefix(board.previewCount))
                 let sourceName = appStore.source(for: category.sourceURL)?.bookSourceName
                 let style: ExploreEditorialStyle = index.isMultiple(of: 2) ? .stack : .bento
+                let palette = ExploreTopicPalette(index: index / 2)
                 let card = ExploreEditorialTopicCard(books: covers, title: category.title,
                                                     subtitle: sourceName == nil ? "书源已删除" : board.displaySubtitle,
                                                     kicker: board.tags.first ?? sourceName,
-                                                    style: style, paletteIndex: index / 2)
+                                                    style: style, palette: palette)
                 Group {
                     if let sourceName {
                         NavigationLink {
                             ExploreTopicView(store: store, category: category, sourceName: sourceName,
-                                             subtitle: board.displaySubtitle, tags: board.tags, style: style)
+                                             subtitle: board.displaySubtitle, tags: board.tags, style: style,
+                                             palette: palette)
                         } label: { card }
                         .buttonStyle(ExplorePress(scale: 0.97))
                     } else {

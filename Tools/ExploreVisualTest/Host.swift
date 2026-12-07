@@ -69,6 +69,7 @@ struct ExploreFixtureCanvas: View {
     let report: ([String: CGRect]) -> Void
 
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
+    private let palette = ExploreTopicPalette(index: 0)
     private var books: [Book] { ExploreFixture.books }
 
     var body: some View {
@@ -80,7 +81,7 @@ struct ExploreFixtureCanvas: View {
                         // Same rail arguments as ExploreBlocks; the store-backed board is not hosted.
                         ExploreRail(spacing: 16, trailing: 24, top: 4, bottom: 20) {
                             ExploreEditorialTopicCard(books: books, title: "After Hours", subtitle: "Stories after dark",
-                                                      kicker: "STAFF PICKS", style: .stack, paletteIndex: 0)
+                                                      kicker: "STAFF PICKS", style: .stack, palette: palette)
                                 .measureExploreFrame("stack")
                             bento.measureExploreFrame("bento")
                         }
@@ -113,19 +114,9 @@ struct ExploreFixtureCanvas: View {
                     }
                 case .topicStack, .topicBento:
                     let style: ExploreEditorialStyle = panel == .topicStack ? .stack : .bento
-                    ExploreTopicContent(style: style, title: "After Hours", subtitle: "Stories after dark",
+                    ExploreTopicContent(style: style, palette: palette, title: "After Hours", subtitle: "Stories after dark",
                                         metadata: "LOCAL FIXTURE", books: books) { EmptyView() }
                         .environment(\.coverProbeScope, "topic")
-                        .overlay(alignment: .top) {
-                            HStack {
-                                ExploreCircleControl(symbol: "chevron.backward", tinted: style == .stack)
-                                    .measureExploreFrame("topic-back")
-                                Spacer()
-                                ExploreCircleControl(symbol: "ellipsis", tinted: style == .stack)
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.top, 6)
-                        }
                 }
             }
             .frame(width: ExploreFixture.width, height: panel.height, alignment: .top)
@@ -143,7 +134,7 @@ struct ExploreFixtureCanvas: View {
 
     private var bento: some View {
         ExploreEditorialTopicCard(books: Array(books.reversed()), title: "Lost Cities", subtitle: "Five escapes",
-                                  kicker: "WEEKEND READS", style: .bento, paletteIndex: 0)
+                                  kicker: "WEEKEND READS", style: .bento, palette: palette)
             .environment(\.coverProbeScope, "bento")
     }
 
@@ -183,6 +174,50 @@ struct ExploreScrollFixture: View {
             }
         }
         .frame(width: ExploreFixture.width, height: 300)
+    }
+}
+
+@MainActor final class ExploreTopicNavProbe: ObservableObject {
+    @Published var open = false
+    @Published var showTail = false
+}
+
+struct ExploreTopicNavFixture: View {
+    @ObservedObject var probe: ExploreTopicNavProbe
+    let report: ([String: CGRect]) -> Void
+    private let palette = ExploreTopicPalette(index: 0)
+    private let books: [Book] = ExploreFixture.books + (5...28).map {
+        Book(bookUrl: "fixture://book/\($0)", name: "Fixture \($0)", origin: "fixture://source")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Color.white.ignoresSafeArea()
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $probe.open) {
+                    ScrollViewReader { proxy in
+                        ExploreTopicContent(style: .stack, palette: palette, title: "After Hours",
+                                            subtitle: nil, metadata: "LOCAL FIXTURE", books: books) {
+                            Color.yellow.frame(height: 30)
+                                .measureExploreFrame("topic-tail").id("topic-tail")
+                        }
+                        .environment(\.coverProbeScope, "topic")
+                        .measureExploreFrame("topic-viewport")
+                        .onChange(of: probe.showTail) { _, show in
+                            if show { proxy.scrollTo("topic-tail", anchor: .bottom) }
+                        }
+                    }
+                    .modifier(ExploreTopicChrome(style: .stack, palette: palette, back: {
+                        Button { probe.open = false } label: {
+                            ExploreCircleControl(symbol: "chevron.backward", tint: palette.control)
+                        }.buttonStyle(.plain)
+                    }, options: {
+                        Menu("Options", systemImage: "ellipsis") { Button("Refresh") {} }
+                    }))
+                }
+        }
+        .coordinateSpace(name: ExploreFrames.space)
+        .onPreferenceChange(ExploreFrames.self, perform: report)
     }
 }
 
