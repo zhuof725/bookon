@@ -189,12 +189,16 @@ final class ExploreVisualTests: XCTestCase {
         let artwork = try XCTUnwrap(image.cgImage)
         let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         // Test away from the status glyphs, notch, toolbar buttons and their shadows.
-        var points = [CGPoint(x: 16, y: safeTop * 0.3), CGPoint(x: window.bounds.midX, y: safeTop + 10)]
+        var points: [(point: CGPoint, tolerance: Double)] = [
+            (CGPoint(x: 16, y: safeTop * 0.3), 13),
+            (CGPoint(x: window.bounds.midX, y: safeTop + 10), 13)
+        ]
         if let viewportTop {
-            // Sample the hero, not the toolbar or the deliberately padded center cover.
-            points += [3, 12, 32].map { CGPoint(x: 8, y: viewportTop + CGFloat($0)) }
+            // The short loading hero already darkens through its gradient. Keep the
+            // toolbar check tight, but sample the gradient with its own color range.
+            points += [3, 12, 32].map { (CGPoint(x: 8, y: viewportTop + CGFloat($0)), 28) }
         }
-        for point in points {
+        for (point, tolerance) in points {
             let cell = try XCTUnwrap(artwork.cropping(to: CGRect(origin: point, size: CGSize(width: 1, height: 1))))
             var rgb = [UInt8](repeating: 0, count: 4)
             try rgb.withUnsafeMutableBytes { buffer in
@@ -204,7 +208,7 @@ final class ExploreVisualTests: XCTestCase {
                 sample.draw(cell, in: CGRect(x: 0, y: 0, width: 1, height: 1))
             }
             for (channel, expected) in zip(rgb.prefix(3), [0x35, 0x67, 0x80]) {
-                XCTAssertEqual(Double(channel), Double(expected), accuracy: 13, "Unexpected header backing at \(point): \(rgb)")
+                XCTAssertEqual(Double(channel), Double(expected), accuracy: tolerance, "Unexpected header backing at \(point): \(rgb)")
             }
         }
     }
