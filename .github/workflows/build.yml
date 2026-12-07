@@ -76,7 +76,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_REF" == refs/heads/feature/book-detail-teal ]]
           [[ "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')" == private ]]
           tag="ipa-delivery-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           release_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
