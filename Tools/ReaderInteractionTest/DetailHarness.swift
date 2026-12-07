@@ -103,10 +103,12 @@ enum DetailFixture {
 
 struct DetailHarnessView: View {
     @State private var events: [String] = []
+    @State private var opensNativeDetail = false
     private let arguments = ProcessInfo.processInfo.arguments
     private var missing: Bool { arguments.contains("--detail-missing") }
     private var narrow: Bool { arguments.contains("--detail-width-320") }
     private var dark: Bool { arguments.contains("--detail-dark") }
+    private var nativeChrome: Bool { arguments.contains("--detail-native-chrome") }
     private var onShelf: Bool { !arguments.contains("--detail-off-shelf") }
     private var sourceBook: Bool { arguments.contains("--detail-source-book") }
     private var hasWorks: Bool { !missing && arguments.contains("--detail-works") }
@@ -124,6 +126,21 @@ struct DetailHarnessView: View {
     }
 
     var body: some View {
+        Group {
+            if nativeChrome {
+                NavigationStack {
+                    Button("打开测试详情") { opensNativeDetail = true }
+                        .accessibilityIdentifier("detail.fixture.open")
+                        .toolbar(.hidden, for: .navigationBar)
+                        .navigationDestination(isPresented: $opensNativeDetail) { detail }
+                }
+            } else { detail }
+        }
+        .preferredColorScheme(dark ? .dark : .light)
+        .dynamicTypeSize(.large)
+    }
+
+    private var detail: some View {
         BookDetailScreen(
             book: fixtureBook, onShelf: onShelf,
             category: missing ? "" : "随笔", chapters: chapters,
@@ -136,7 +153,8 @@ struct DetailHarnessView: View {
             onOpenChapter: { record("chapter:\($0.index):\($0.url)") },
             authorWorks: hasWorks ? DetailFixture.authorWorks : [],
             similarWorks: hasWorks ? DetailFixture.similarWorks : [],
-            onOpenWork: hasWorks ? { record("work:\($0.bookUrl)") } : nil
+            onOpenWork: hasWorks ? { record("work:\($0.bookUrl)") } : nil,
+            usesNativeChrome: nativeChrome
         )
         .frame(width: narrow ? 320 : nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -144,8 +162,6 @@ struct DetailHarnessView: View {
         .overlay(alignment: .topLeading) {
             DetailFixtureReport(events: events)
         }
-        .preferredColorScheme(dark ? .dark : .light)
-        .dynamicTypeSize(.large)
     }
 
     private func record(_ event: String) { events.append(event) }

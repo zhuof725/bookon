@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class DetailTests: XCTestCase {
@@ -19,6 +20,37 @@ final class DetailTests: XCTestCase {
     }
 
     override func tearDownWithError() throws { app?.terminate() }
+
+    func testNativeChromeAndFooterKeepTheirOwnBackgrounds() throws {
+        launch(["--detail-native-chrome", "--detail-cover", "--detail-works"])
+        let viewport = page.frame
+        let back = chrome[0].frame
+        let statusPoint = CGPoint(x: 18, y: back.minY * 0.35)
+        let toolbarPoint = CGPoint(x: app.frame.midX, y: back.midY)
+        let edgePoint = CGPoint(x: viewport.minX + 9, y: viewport.minY + 5)
+        let first = app.screenshot()
+        let hero = try pixel(in: first, at: toolbarPoint)
+        XCTAssertLessThan(hero.max() ?? 255, 130, "Top of the cover has a deep tint")
+        assertRGB(try pixel(in: first, at: statusPoint), hero, within: 15)
+        assertRGB(try pixel(in: first, at: edgePoint), hero, within: 15)
+
+        reveal(rail, needsHit: false)
+        // Keep pushing to the real end, not just to a partly visible rail.
+        for _ in 0..<3 { scrollPage(towardsEnd: true) }
+        let last = app.screenshot()
+        let pageColor = [249, 249, 249]
+        assertRGB(try pixel(in: last, at: toolbarPoint), pageColor, within: 10)
+        assertRGB(try pixel(in: last, at: statusPoint), pageColor, within: 10)
+        assertRGB(try pixel(in: last, at: CGPoint(x: viewport.minX + 9, y: page.frame.maxY - 6)), pageColor, within: 10)
+        assertRGB(try pixel(in: last, at: CGPoint(x: 63, y: app.frame.maxY - 12)), pageColor, within: 10)
+        XCTAssertEqual(chrome[0].frame, back, "The controls stay pinned when removing the tint")
+        tap(app.buttons["detail.more"], expecting: "more")
+
+        for _ in 0..<7 { scrollPage(towardsEnd: false) }
+        assertRGB(try pixel(in: app.screenshot(), at: statusPoint), hero, within: 15)
+        add(XCTAttachment(screenshot: first))
+        add(XCTAttachment(screenshot: last))
+    }
 
     func testCenteredPortraitAndFixedChrome() {
         launch(["--detail-cover"])
@@ -180,6 +212,11 @@ final class DetailTests: XCTestCase {
         scheme = options.contains("--detail-dark") ? "dark" : "light"
         app.launchArguments = ["--detail-mode", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + options
         app.launch()
+        if options.contains("--detail-native-chrome") {
+            let open = app.buttons["detail.fixture.open"]
+            XCTAssertTrue(open.waitForExistence(timeout: 8))
+            open.tap()
+        }
         XCTAssertTrue(app.buttons["detail.back"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["detail.title"].exists)
         XCTAssertTrue(page.exists, "The detail page, not the horizontal rail, owns vertical scrolling")
@@ -307,6 +344,28 @@ final class DetailTests: XCTestCase {
     private func assertNoMadeUpMetadata(in text: String, file: StaticString = #filePath, line: UInt = #line) {
         let invented = #"更新于|1970|2026/10/12|229\.7|11009|836|共\s*0\s*章|(?<!\d)0\s*字"#
         XCTAssertNil(text.range(of: invented, options: .regularExpression), text, file: file, line: line)
+    }
+
+    private func pixel(in screenshot: XCUIScreenshot, at point: CGPoint) throws -> [Int] {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let x = floor(point.x * CGFloat(image.width) / app.frame.width)
+        let y = floor(point.y * CGFloat(image.height) / app.frame.height)
+        let cell = try XCTUnwrap(image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)))
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var bytes = [UInt8](repeating: 0, count: 4)
+        try bytes.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cell, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return bytes.prefix(3).map(Int.init)
+    }
+
+    private func assertRGB(_ actual: [Int], _ expected: [Int], within tolerance: Int,
+                           file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(zip(actual, expected).allSatisfy { abs($0.0 - $0.1) <= tolerance },
+                      "RGB \(actual) should be within \(tolerance) of \(expected)", file: file, line: line)
     }
 
     private func capture(_ name: String) {

@@ -6,10 +6,12 @@ struct BookDetailScreen: View {
     @Environment(\.appTheme) private var theme
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.displayScale) private var displayScale
     @ThemePalette private var tone
     @State private var coverTint: (key: String, swatches: BookDetailSwatches?)?
     @State private var showsInfo = false
     @State private var changeGroupAfterDismissal = false
+    @State private var atCoverTop = true
 
     let book: Book
     let onShelf: Bool
@@ -32,6 +34,8 @@ struct BookDetailScreen: View {
     var authorWorks: [Book] = []
     var similarWorks: [Book] = []
     var onOpenWork: ((Book) -> Void)? = nil
+    /// 完整详情页在 NavigationStack 中使用原生导航；嵌入式主题预览保留自己的按钮行。
+    var usesNativeChrome = false
 
     private let horizontal: CGFloat = 20
     private var coverURL: URL? { BookCoverLocation.url(for: book) }
@@ -57,55 +61,125 @@ struct BookDetailScreen: View {
     private var authorAnchor: String { "book-detail-author-works" }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                chrome
-                ScrollView {
-                    VStack(spacing: 0) {
-                        hero(onAuthor: {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                                proxy.scrollTo(authorAnchor, anchor: .top)
-                            }
-                        })
-                        paper
-                    }
+        Group {
+            if usesNativeChrome {
+                nativeScreen
+            } else {
+                VStack(spacing: 0) {
+                    embeddedChrome
+                    detailScroll
                 }
-                .contentMargins(.top, 0, for: .scrollContent)
-                .background(heroColors.top, ignoresSafeAreaEdges: [])
-                .clipped()
-                .accessibilityIdentifier("detail.scroll")
             }
         }
         .foregroundStyle(tone.primary)
-        .background { tone.background.ignoresSafeArea() }
+        .background(tone.backgroundEnd, ignoresSafeAreaEdges: .all)
         .sheet(isPresented: $showsInfo, onDismiss: showCategoryIfNeeded) { infoSheet }
     }
 
-    private var chrome: some View {
-        HStack(spacing: 0) {
-            iconButton("关闭", "xmark", id: "detail.back", action: onBack)
-                .background(heroColors.control, in: Circle())
-            Spacer(minLength: 16)
-            HStack(spacing: 4) {
-                iconButton(onShelf ? "移除书架" : "加入书架", onShelf ? "checkmark" : "plus",
-                           id: "detail.shelfAction", action: onShelfAction)
-                iconButton("更多操作", "ellipsis", id: "detail.more", action: onMore)
+    private var nativeScreen: some View {
+        GeometryReader { viewport in
+            detailScroll
+                // 和探索专题一样，将滚动视口放在系统导航安全区之内。
+                .padding(.top, 1 / displayScale)
+                .frame(width: viewport.size.width, height: viewport.size.height)
+                .background(atCoverTop ? heroColors.top : tone.backgroundEnd, ignoresSafeAreaEdges: [])
+                .clipped()
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarBackground(atCoverTop ? heroColors.top : .clear, for: .navigationBar)
+        .toolbarBackground(atCoverTop ? .visible : .hidden, for: .navigationBar)
+        .toolbarColorScheme(atCoverTop ? .dark : scheme, for: .navigationBar)
+        .toolbar {
+            leadingControl
+            trailingControls
+        }
+    }
+
+    private var detailScroll: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 0) {
+                    hero(onAuthor: {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+                            proxy.scrollTo(authorAnchor, anchor: .top)
+                        }
+                    })
+                    .onGeometryChange(for: Bool.self) { geometry in
+                        geometry.frame(in: .scrollView(axis: .vertical)).minY >= -12
+                    } action: { atCoverTop = $0 }
+                    paper
+                }
             }
-            .padding(.horizontal, 3)
-            .background(heroColors.control, in: Capsule())
+            .contentMargins(.top, 0, for: .scrollContent)
+            .background(alignment: .top) {
+                if atCoverTop {
+                    // 只覆盖首屏下拉时露出的少量区域；不把封面色铺到列表末端。
+                    heroColors.top.frame(height: 144).allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .background(tone.backgroundEnd, ignoresSafeAreaEdges: [])
+            .clipped()
+            .accessibilityIdentifier("detail.scroll")
+        }
+    }
+
+    @ToolbarContentBuilder private var leadingControl: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { closeButton }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { closeButton }
+        }
+    }
+
+    @ToolbarContentBuilder private var trailingControls: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarTrailing) { actionButtons }.sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { actionButtons }
+        }
+    }
+
+    private var controlBackground: Color { atCoverTop ? heroColors.control : tone.surface }
+
+    private var closeButton: some View {
+        iconButton("关闭", "xmark", id: "detail.back", action: onBack)
+            .background(controlBackground, in: Circle())
+            .overlay { Circle().strokeBorder(tone.border.opacity(atCoverTop ? 0 : 1), lineWidth: 0.5).allowsHitTesting(false) }
+    }
+
+    private var actionButtons: some View {
+        HStack(spacing: 4) {
+            iconButton(onShelf ? "移除书架" : "加入书架", onShelf ? "checkmark" : "plus",
+                       id: "detail.shelfAction", action: onShelfAction)
+            iconButton("更多操作", "ellipsis", id: "detail.more", action: onMore)
+        }
+        .padding(.horizontal, 3)
+        .background(controlBackground, in: Capsule())
+        .overlay { Capsule().strokeBorder(tone.border.opacity(atCoverTop ? 0 : 1), lineWidth: 0.5).allowsHitTesting(false) }
+    }
+
+    private var embeddedChrome: some View {
+        HStack(spacing: 0) {
+            closeButton
+            Spacer(minLength: 16)
+            actionButtons
         }
         .padding(.horizontal, horizontal)
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
         .padding(.top, 5)
         .padding(.bottom, 6)
-        .background(heroColors.top, ignoresSafeAreaEdges: [])
+        .background(atCoverTop ? heroColors.top : .clear, ignoresSafeAreaEdges: [])
     }
 
     private func iconButton(_ label: String, _ icon: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon).font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white).frame(width: 44, height: 44).contentShape(Rectangle())
+                .foregroundStyle(atCoverTop ? .white : tone.primary)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

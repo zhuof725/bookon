@@ -135,8 +135,8 @@ struct BookDetailView: View {
             },
             onEditIntro: { if store.isLocal(book) { showingIntroEditor = true } }, onTOC: { showingTOC = true },
             onOpenChapter: { requestedChapter = $0.index; showingReader = true },
-            authorWorks: works.byAuthor, similarWorks: works.similar, onOpenWork: { selectedWork = $0 })
-        .toolbar(.hidden, for: .navigationBar)
+            authorWorks: works.byAuthor, similarWorks: works.similar, onOpenWork: { selectedWork = $0 },
+            usesNativeChrome: true)
         .toolbar(.hidden, for: .tabBar)
         .navigationDestination(isPresented: $showingReader) {
             ReaderView(book: current, requestedChapter: requestedChapter)
