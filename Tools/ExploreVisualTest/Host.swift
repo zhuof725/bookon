@@ -29,11 +29,11 @@ struct ExploreFrames: PreferenceKey {
 }
 
 extension View {
-    func measureExploreFrame(_ key: String) -> some View {
+    func measureExploreFrame(_ key: String, in space: CoordinateSpace = .named(ExploreFrames.space)) -> some View {
         background {
             GeometryReader { geometry in
                 Color.clear.preference(key: ExploreFrames.self,
-                                       value: [key: geometry.frame(in: .named(ExploreFrames.space))])
+                                       value: [key: geometry.frame(in: space)])
             }
         }
     }
@@ -179,11 +179,13 @@ struct ExploreScrollFixture: View {
 
 @MainActor final class ExploreTopicNavProbe: ObservableObject {
     @Published var open = false
+    @Published var booksLoaded = false
     @Published var showTail = false
 }
 
 struct ExploreTopicNavFixture: View {
     @ObservedObject var probe: ExploreTopicNavProbe
+    let style: ExploreEditorialStyle
     let report: ([String: CGRect]) -> Void
     private let palette = ExploreTopicPalette(index: 0)
     private let books: [Book] = ExploreFixture.books + (5...28).map {
@@ -192,32 +194,48 @@ struct ExploreTopicNavFixture: View {
 
     var body: some View {
         NavigationStack {
-            Color.white.ignoresSafeArea()
-                .toolbar(.hidden, for: .navigationBar)
-                .navigationDestination(isPresented: $probe.open) {
-                    ScrollViewReader { proxy in
-                        ExploreTopicContent(style: .stack, palette: palette, title: "After Hours",
-                                            subtitle: nil, metadata: "LOCAL FIXTURE", books: books) {
-                            Color.yellow.frame(height: 30)
-                                .measureExploreFrame("topic-tail").id("topic-tail")
-                        }
-                        .environment(\.coverProbeScope, "topic")
-                        .measureExploreFrame("topic-viewport")
-                        .onChange(of: probe.showTail) { _, show in
-                            if show { proxy.scrollTo("topic-tail", anchor: .bottom) }
-                        }
+            Group {
+                if #available(iOS 26.0, *) {
+                    TabView {
+                        home.tabItem { Label("Explore", systemImage: "binoculars") }
                     }
-                    .modifier(ExploreTopicChrome(style: .stack, palette: palette, back: {
-                        Button { probe.open = false } label: {
-                            ExploreCircleControl(symbol: "chevron.backward", tint: palette.control)
-                        }.buttonStyle(.plain)
-                    }, options: {
-                        Menu("Options", systemImage: "ellipsis") { Button("Refresh") {} }
-                    }))
+                } else {
+                    home
                 }
+            }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $probe.open) {
+                ScrollViewReader { proxy in
+                    ExploreTopicContent(style: style, palette: palette, title: "月票榜单",
+                                        subtitle: nil, metadata: "LOCAL FIXTURE", books: probe.booksLoaded ? books : []) {
+                        Color.yellow.frame(height: 30)
+                            .measureExploreFrame("topic-tail", in: .global).id("topic-tail")
+                    }
+                    .environment(\.coverProbeScope, "native-topic")
+                    // Use the same window-global origin as the UIKit navigation bar.
+                    .measureExploreFrame("topic-viewport", in: .global)
+                    .onChange(of: probe.showTail) { _, show in
+                        if show { proxy.scrollTo("topic-tail", anchor: .bottom) }
+                    }
+                }
+                .modifier(ExploreTopicChrome(style: style, palette: palette, back: {
+                    Button { probe.open = false } label: {
+                        ExploreCircleControl(symbol: "chevron.backward", tint: style == .stack ? palette.control : nil)
+                    }.buttonStyle(.plain)
+                }, options: {
+                    Menu("Options", systemImage: "ellipsis") { Button("Refresh") {} }
+                }))
+            }
         }
-        .coordinateSpace(name: ExploreFrames.space)
         .onPreferenceChange(ExploreFrames.self, perform: report)
+        .environment(\.dynamicTypeSize, .medium)
+    }
+
+    private var home: some View {
+        ScrollView {
+            ExploreChartShelf(books: ExploreFixture.books)
+        }
+        .background { Color.white.ignoresSafeArea() }
     }
 }
 
@@ -249,9 +267,12 @@ struct DiscoverCoverImage: View {
                     GeometryReader { geometry in
                         // Topic stacks reuse each cover in the hero and the list; distinguish by width.
                         let width = geometry.size.width
-                        let variant = scope == "topic" ? (width >= 100 ? "-wide" : width >= 70 ? "-narrow" : "-row") : ""
+                        let isNativeTopic = scope == "native-topic"
+                        let variant = (scope == "topic" || isNativeTopic)
+                            ? (width >= 100 ? "-wide" : width >= 70 ? "-narrow" : "-row") : ""
                         Color.clear.preference(key: ExploreFrames.self, value: [
-                            "\(scope)-\(index)\(variant)": geometry.frame(in: .named(ExploreFrames.space))
+                            "\(isNativeTopic ? "topic" : scope)-\(index)\(variant)":
+                                geometry.frame(in: isNativeTopic ? .global : .named(ExploreFrames.space))
                         ])
                     }
                 }
@@ -264,5 +285,6 @@ struct DiscoverCoverImage: View {
 
 struct BookDetailView: View {
     let book: Book
+    var categoryBooks: [Book] = []
     var body: some View { Text(book.name) }
 }

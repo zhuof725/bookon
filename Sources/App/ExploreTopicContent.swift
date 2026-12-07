@@ -11,42 +11,59 @@ struct ExploreTopicContent<Tail: View>: View {
     @ViewBuilder let tail: () -> Tail
 
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var displayScale
 
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
     private var secondary: Color { look.isDark ? look.secondary : ExploreLook.rgb(0x68686d) }
     private var warmCaption: Color { ExploreLook.rgb(0xffe1d5) }
 
     var body: some View {
-        GeometryReader { geometry in
-            let inset = min(ExploreLook.leading, geometry.size.width * 0.08)
-            let width = min(640, max(0, geometry.size.width - 2 * inset))
+        GeometryReader { viewport in
+            let inset = min(ExploreLook.leading, viewport.size.width * 0.08)
+            let width = min(640, max(0, viewport.size.width - 2 * inset))
             ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
+                // Lay out the top eagerly; only the potentially long book list needs lazy layout.
+                VStack(spacing: 0) {
                     if style == .stack {
                         stackHero(width: width)
-                        ForEach(books) { book in
-                            stackRow(book, width: width)
-                        }
                     } else {
                         bentoHeading(width: width)
+                            .background { look.page }
                         if !books.isEmpty {
                             bentoFeatured(width: width)
                         }
-                        if books.count > 2 {
-                            bentoGrid(books.dropFirst(2), width: width, featured: false)
-                                .padding(.top, 22)
-                        }
                     }
-                    tail()
-                        .frame(width: width)
+                    bookList(width: width)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 24)
             }
+            .contentMargins(.top, 0, for: .scrollContent)
+            // Put the scroll surface inside the native safe-area edge, rather than letting
+            // it extend to that edge and resolve the moving toolbar inset a second time.
+            .padding(.top, 1 / displayScale)
+            .frame(width: viewport.size.width, height: viewport.size.height)
             .clipped()
             .accessibilityIdentifier(style == .stack ? "explore.topic.detail.stack" : "explore.topic.detail.bento")
         }
-        .background(look.page)
+        // Any space exposed by a pull or inset change matches the toolbar and hero.
+        .background { style == .stack ? palette.top : look.page }
+    }
+
+    private func bookList(width: CGFloat) -> some View {
+        LazyVStack(spacing: 0) {
+            if style == .stack {
+                ForEach(books) { book in
+                    stackRow(book, width: width)
+                }
+            } else if books.count > 2 {
+                bentoGrid(books.dropFirst(2), width: width, featured: false)
+                    .padding(.top, 22)
+            }
+            tail()
+                .frame(width: width)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.bottom, 24)
+        .background { look.page }
     }
 
     // MARK: - Stack
@@ -113,7 +130,7 @@ struct ExploreTopicContent<Tail: View>: View {
 
     private func stackCTA(_ book: Book) -> some View {
         NavigationLink {
-            BookDetailView(book: book)
+            BookDetailView(book: book, categoryBooks: books)
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "book.fill")
@@ -138,7 +155,7 @@ struct ExploreTopicContent<Tail: View>: View {
     private func stackRow(_ book: Book, width: CGFloat) -> some View {
         let cover = ExploreReferenceCover.Size(width: 58, height: 89, radius: 4, shadow: 0.19, blur: 7, y: 5)
         return NavigationLink {
-            BookDetailView(book: book)
+            BookDetailView(book: book, categoryBooks: books)
         } label: {
             HStack(spacing: 14) {
                 ExploreReferenceCover(book: book, size: cover)
@@ -224,7 +241,7 @@ struct ExploreTopicContent<Tail: View>: View {
         return LazyVGrid(columns: columns, alignment: .leading, spacing: 22) {
             ForEach(items) { book in
                 NavigationLink {
-                    BookDetailView(book: book)
+                    BookDetailView(book: book, categoryBooks: books)
                 } label: {
                     VStack(alignment: .leading, spacing: 10) {
                         ExploreReferenceCover(book: book, size: .init(

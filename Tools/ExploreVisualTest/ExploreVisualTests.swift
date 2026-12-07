@@ -115,13 +115,19 @@ final class ExploreVisualTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
         let probe = ExploreTopicNavProbe()
-        let opened = expectation(description: "Topic destination is visible")
+        let loading = expectation(description: "Unloaded topic destination is visible")
+        let opened = expectation(description: "First cover is laid out after loading")
         let scrolled = expectation(description: "End of topic has scrolled into view")
         var frames: [String: CGRect] = [:]
         var didOpen = false
         var didScroll = false
-        let host = UIHostingController(rootView: ExploreTopicNavFixture(probe: probe) { update in
+        var didLoadViewport = false
+        let host = UIHostingController(rootView: ExploreTopicNavFixture(probe: probe, style: .stack) { update in
             frames = update
+            if update["topic-viewport"] != nil && !didLoadViewport {
+                didLoadViewport = true
+                loading.fulfill()
+            }
             if update["topic-viewport"] != nil && update["topic-0-wide"] != nil && !didOpen {
                 didOpen = true
                 opened.fulfill()
@@ -137,23 +143,39 @@ final class ExploreVisualTests: XCTestCase {
         defer { window.isHidden = true; previous?.makeKey() }
         window.layoutIfNeeded()
         probe.open = true
-        await fulfillment(of: [opened], timeout: 6)
+        await fulfillment(of: [loading], timeout: 6)
         try await Task.sleep(for: .milliseconds(450))
         let safeTop = window.safeAreaInsets.top
         XCTAssertGreaterThan(safeTop, 24, "Fixture must keep the native status-bar safety region")
+        let bar = try XCTUnwrap(visibleNavigationBar(in: window))
+        let viewportTop = bar.convert(bar.bounds, to: window).maxY
+        try assertBlueHeader(in: window, safeTop: safeTop, viewportTop: viewportTop, name: "Topic while loading")
+
+        probe.booksLoaded = true
+        await fulfillment(of: [opened], timeout: 6)
+        try await Task.sleep(for: .milliseconds(200))
         let viewport = try XCTUnwrap(frames["topic-viewport"])
         let first = try XCTUnwrap(frames["topic-0-wide"])
-        XCTAssertGreaterThan(first.minY, viewport.minY)
-        try assertBlueHeader(in: window, safeTop: safeTop, name: "Topic with colored status bar")
+        XCTAssertEqual(viewport.minY, viewportTop, accuracy: 2, "Scroll viewport must start directly below the native bar")
+        XCTAssertEqual(first.minY - viewportTop, 11, accuracy: 2, "Only the hero's deliberate cover padding may precede the fan")
+        try assertBlueHeader(in: window, safeTop: safeTop, viewportTop: viewportTop, name: "Topic with colored status bar")
 
         probe.showTail = true
         await fulfillment(of: [scrolled], timeout: 6)
         let scrolledViewport = try XCTUnwrap(frames["topic-viewport"])
         XCTAssertEqual(scrolledViewport.minY, viewport.minY, accuracy: 1)
+        XCTAssertEqual(bar.convert(bar.bounds, to: window).maxY, viewportTop, accuracy: 1)
         try assertBlueHeader(in: window, safeTop: safeTop, name: "Topic after scrolling")
     }
 
-    @MainActor private func assertBlueHeader(in window: UIWindow, safeTop: CGFloat, name: String) throws {
+    @MainActor private func visibleNavigationBar(in view: UIView) -> UINavigationBar? {
+        guard !view.isHidden, view.alpha > 0.01 else { return nil }
+        if let bar = view as? UINavigationBar, !bar.bounds.isEmpty { return bar }
+        return view.subviews.reversed().lazy.compactMap { self.visibleNavigationBar(in: $0) }.first
+    }
+
+    @MainActor private func assertBlueHeader(in window: UIWindow, safeTop: CGFloat,
+                                            viewportTop: CGFloat? = nil, name: String) throws {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
@@ -167,7 +189,12 @@ final class ExploreVisualTests: XCTestCase {
         let artwork = try XCTUnwrap(image.cgImage)
         let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
         // Test away from the status glyphs, notch, toolbar buttons and their shadows.
-        for point in [CGPoint(x: 16, y: safeTop * 0.3), CGPoint(x: window.bounds.midX, y: safeTop + 10)] {
+        var points = [CGPoint(x: 16, y: safeTop * 0.3), CGPoint(x: window.bounds.midX, y: safeTop + 10)]
+        if let viewportTop {
+            // Sample the hero, not the toolbar or the deliberately padded center cover.
+            points += [3, 12, 32].map { CGPoint(x: 8, y: viewportTop + CGFloat($0)) }
+        }
+        for point in points {
             let cell = try XCTUnwrap(artwork.cropping(to: CGRect(origin: point, size: CGSize(width: 1, height: 1))))
             var rgb = [UInt8](repeating: 0, count: 4)
             try rgb.withUnsafeMutableBytes { buffer in

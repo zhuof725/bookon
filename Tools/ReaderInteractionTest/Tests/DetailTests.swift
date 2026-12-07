@@ -2,12 +2,15 @@ import XCTest
 
 final class DetailTests: XCTestCase {
     private var app: XCUIApplication!
-    private let intro = "山风吹过旧书屋，旅人翻开林间笔记。\n灯下记录远行见闻，也记录归途。\n下一段故事，从清晨开始。"
-    private let actions = ["back", "more", "read", "category", "source", "remove", "editor", "toc"]
-    private var report: XCUIElement {
-        app.descendants(matching: .any).matching(identifier: "detail.fixture.report").firstMatch
+    private var events: [String] = []
+    private var scheme = "light"
+    private var report: XCUIElement { element("detail.fixture.report") }
+    // Never use app.scrollViews.firstMatch: recommendations have their own rail.
+    private var page: XCUIElement { app.scrollViews["detail.scroll"] }
+    private var rail: XCUIElement { app.scrollViews["detail.similar.rail"] }
+    private var chrome: [XCUIElement] {
+        ["detail.back", "detail.shelfAction", "detail.more"].map { app.buttons[$0] }
     }
-    private var scroll: XCUIElement { app.scrollViews.firstMatch }
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -15,213 +18,301 @@ final class DetailTests: XCTestCase {
         app = XCUIApplication()
     }
 
-    override func tearDownWithError() throws {
-        app?.terminate()
+    override func tearDownWithError() throws { app?.terminate() }
+
+    func testCenteredPortraitAndFixedChrome() {
+        launch(["--detail-cover"])
+        assertHero()
+        XCTAssertTrue(app.buttons["detail.read"].label.contains("继续阅读"))
+        let latest = element("detail.latest")
+        XCTAssertTrue(latest.exists)
+        XCTAssertTrue(latest.label.contains("第三章 清晨出发"), latest.label)
+        assertNoMadeUpMetadata(in: latest.label)
+        XCTAssertFalse(app.buttons["detail.changeType"].exists, "No type menu without a callback")
+        capture("detail-light-hero")
+        let shelf = app.buttons["detail.shelfAction"]
+        XCTAssertTrue(shelf.label.contains("移除书架"), shelf.label)
+        tap(shelf, expecting: "remove")
+        XCTAssertTrue(shelf.label.contains("移除书架"), "The fixture does not mutate the shelf")
+
+        let fixedFrames = chrome.map(\.frame)
+        let intro = app.staticTexts["detail.intro"]
+        reveal(intro)
+        XCTAssertTrue(intro.label.contains("下一段故事，从清晨开始。"))
+        XCTAssertFalse(app.buttons["detail.introExpand"].exists, "The short intro needs no disclosure")
+        XCTAssertEqual(chrome.map(\.frame), fixedFrames)
+        XCTAssertTrue(chrome.allSatisfy(\.isHittable))
+        XCTAssertFalse(isOnPage(element("detail.cover")), "Only the content scrolls")
     }
 
-    private func launch(_ options: [String] = []) {
+    func testIntroDisclosureAndNewestChapterPreview() {
+        launch(["--detail-long-intro"])
+        let intro = app.staticTexts["detail.intro"]
+        let disclosure = app.buttons["detail.introExpand"]
+        reveal(disclosure)
+        XCTAssertTrue(intro.exists)
+        let collapsedHeight = intro.frame.height
+        XCTAssertEqual(disclosure.label, "更多")
+        disclosure.tap()
+        wait(for: NSPredicate(format: "label == %@", "收起"), on: disclosure)
+        wait(for: NSPredicate { _, _ in intro.exists && intro.frame.height > collapsedHeight + 10 }, on: intro)
+        XCTAssertTrue(intro.label.contains("到了海边，他把最后一页交给了守塔人。"))
+        reveal(disclosure)
+        disclosure.tap()
+        wait(for: NSPredicate(format: "label == %@", "更多"), on: disclosure)
+        wait(for: NSPredicate { _, _ in abs(intro.frame.height - collapsedHeight) <= 2 }, on: intro)
+        expectEvents()
+        tap(app.buttons["detail.editIntro"], expecting: "editor")
+
+        let chapterData = [
+            (3, "第三章 清晨出发", "chapter:3:fixture-detail/chapter-3"),
+            (1, "第二章 灯下听雨", "chapter:1:fixture-detail/chapter-2"),
+            (0, "第一章 山间书屋", "chapter:0:fixture-detail/chapter-1")
+        ]
+        let rows = chapterData.map { app.buttons["detail.preview.chapter.\($0.0)"] }
+        reveal(rows[2])
+        XCTAssertFalse(element("detail.preview.chapter.2").exists, "A volume is not a readable chapter")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "detail.preview.chapter.")).count, 3)
+        assertAbove(rows[0], rows[1])
+        assertAbove(rows[1], rows[2])
+        for (row, data) in zip(rows, chapterData) {
+            XCTAssertTrue(row.label.contains(data.1), row.label)
+            assertNoMadeUpMetadata(in: row.label)
+            tap(row, expecting: data.2)
+        }
+        let footer = app.buttons["detail.toc"]
+        reveal(footer)
+        XCTAssertTrue(footer.label.contains("查看全部目录"), footer.label)
+        assertAbove(rows[2], footer)
+        tap(footer, expecting: "toc")
+        capture("detail-chapter-preview")
+    }
+
+    func testSourceActionsMetadataSheetAndRelatedWorks() {
+        launch(["--detail-source-book", "--detail-off-shelf", "--detail-works"])
+        XCTAssertTrue(app.buttons["detail.shelfAction"].label.contains("加入书架"))
+        tap(app.buttons["detail.back"], expecting: "back")
+        tap(app.buttons["detail.shelfAction"], expecting: "add")
+        tap(app.buttons["detail.more"], expecting: "more")
+
+        let info = app.buttons["detail.bookInfo"]
+        let changeCategory = app.buttons["detail.changeCategory"]
+        let done = app.buttons["detail.info.done"]
+        XCTAssertFalse(changeCategory.exists, "Category control belongs to the sheet")
+        reveal(info)
+        info.tap()
+        waitToTap(done)
+        waitToDisappear(done)
+        expectEvents()
+        reveal(info)
+        info.tap()
+        waitToTap(changeCategory)
+        waitToDisappear(done)
+        expectEvents("category")
+
+        let type = element("detail.changeType")
+        reveal(type)
+        XCTAssertTrue(type.label.contains("文本"), type.label)
+        type.tap()
+        let audio = app.buttons["音频"]
+        waitToTap(audio)
+        expectEvents("type:audio")
+        tap(app.buttons["detail.read"], expecting: "read")
+        tap(app.buttons["detail.hero.toc"], expecting: "toc")
+
+        reveal(app.staticTexts["detail.intro"])
+        XCTAssertFalse(element("detail.editIntro").exists, "Source intros stay read-only")
+        let source = app.buttons["detail.changeSource"]
+        reveal(source)
+        XCTAssertTrue(source.label.contains("换源"), source.label)
+        tap(source, expecting: "source")
+        let author = work("detail.author.work", titled: "灯塔来信")
+        tap(author, expecting: "work:fixture-author-lighthouse")
+
+        reveal(rail, needsHit: false)
+        let first = work("detail.similar.work", titled: "雾谷手记")
+        tap(first, expecting: "work:fixture-similar-fog")
+        let last = work("detail.similar.work", titled: "潮汐书屋")
+        for _ in 0..<6 {
+            if isOnPage(last) && last.isHittable { break }
+            rail.swipeLeft(velocity: .slow)
+        }
+        XCTAssertTrue(isOnPage(last) && last.isHittable, "The last work must be reachable in the horizontal rail")
+        last.tap()
+        expectEvents("work:fixture-similar-tide")
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        capture("detail-related-works")
+    }
+
+    func testMissingMetadataAt320PointsInDarkAppearance() {
+        launch(["--detail-missing", "--detail-dark", "--detail-width-320"])
+        XCTAssertEqual(page.frame.width, 320, accuracy: 1)
+        assertHero(author: "作者未知")
+        XCTAssertTrue(app.buttons["detail.read"].label.contains("开始阅读"))
+        XCTAssertFalse(element("detail.latest").exists)
+        capture("detail-320-dark-hero")
+
+        let info = app.buttons["detail.bookInfo"]
+        reveal(info)
+        info.tap()
+        let done = app.buttons["detail.info.done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertFalse(element("detail.wordCount").exists)
+        assertNoMadeUpMetadata(in: visibleLabels())
+        waitToTap(done)
+        waitToDisappear(done)
+
+        let intro = app.staticTexts["detail.intro"]
+        reveal(intro)
+        XCTAssertTrue(intro.label.contains("暂无简介"), intro.label)
+        XCTAssertFalse(element("detail.introExpand").exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "detail.preview.chapter.")).count, 0)
+        XCTAssertFalse(element("detail.author.work").exists)
+        XCTAssertFalse(rail.exists)
+        XCTAssertFalse(element("detail.similar.work").exists)
+        assertNoMadeUpMetadata(in: visibleLabels())
+        capture("detail-320-dark-empty")
+        expectEvents()
+    }
+
+    private func launch(_ options: [String]) {
+        events = []
+        scheme = options.contains("--detail-dark") ? "dark" : "light"
         app.launchArguments = ["--detail-mode", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"] + options
         app.launch()
         XCTAssertTrue(app.buttons["detail.back"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["detail.title"].exists)
-        XCTAssertTrue(report.exists)
+        XCTAssertTrue(page.exists, "The detail page, not the horizontal rail, owns vertical scrolling")
+        expectEvents()
     }
 
-    private func status(_ value: String) {
-        let predicate = NSPredicate(format: "value CONTAINS %@", value)
-        let pending = XCTNSPredicateExpectation(predicate: predicate, object: report)
-        XCTAssertEqual(XCTWaiter.wait(for: [pending], timeout: 4), .completed, value)
-    }
-
-    private func reveal(_ element: XCUIElement) {
-        for _ in 0..<7 {
-            if element.exists && element.isHittable { return }
-            scroll.swipeUp(velocity: .slow)
+    private func assertHero(author expectedAuthor: String = "离线作者") {
+        let cover = element("detail.cover")
+        let title = app.staticTexts["detail.title"]
+        let author = element("detail.author")
+        let toc = app.buttons["detail.hero.toc"]
+        let read = app.buttons["detail.read"]
+        let info = app.buttons["detail.bookInfo"]
+        let viewport = page.frame
+        XCTAssertEqual(title.label, "林间札记")
+        XCTAssertTrue(author.label.contains(expectedAuthor), author.label)
+        for item in chrome + [cover, title, author, info, toc, read] {
+            XCTAssertTrue(item.exists, item.identifier)
+            let frame = item.frame
+            XCTAssertGreaterThan(frame.width, 0, item.identifier)
+            XCTAssertGreaterThan(frame.height, 0, item.identifier)
+            XCTAssertGreaterThanOrEqual(frame.minX, viewport.minX - 1, item.identifier)
+            XCTAssertLessThanOrEqual(frame.maxX, viewport.maxX + 1, item.identifier)
         }
-        XCTAssertTrue(element.exists && element.isHittable, element.debugDescription)
+        XCTAssertEqual(cover.frame.width / viewport.width, 0.51, accuracy: 0.045)
+        XCTAssertEqual(cover.frame.height / cover.frame.width, 1.4, accuracy: 0.06)
+        for item in [cover, title, author] {
+            XCTAssertEqual(item.frame.midX, viewport.midX, accuracy: 3, item.identifier)
+        }
+        for button in chrome {
+            XCTAssertTrue(button.isHittable, button.identifier)
+            assertAbove(button, cover)
+        }
+        for (left, right) in zip(chrome, chrome.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX + 1)
+            XCTAssertEqual(left.frame.midY, right.frame.midY, accuracy: 2)
+        }
+        assertAbove(cover, title)
+        assertAbove(title, author)
+        assertAbove(author, info)
+        assertAbove(info, toc)
+        assertAbove(info, read)
+        XCTAssertLessThanOrEqual(toc.frame.maxX, read.frame.minX + 1)
+    }
+
+    private func assertAbove(_ upper: XCUIElement, _ lower: XCUIElement) {
+        XCTAssertTrue(upper.exists)
+        XCTAssertTrue(lower.exists)
+        XCTAssertLessThanOrEqual(upper.frame.maxY, lower.frame.minY + 1,
+                                 "\(upper.identifier) should precede \(lower.identifier)")
+    }
+
+    private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func work(_ id: String, titled title: String) -> XCUIElement {
+        app.buttons.matching(identifier: id)
+            .matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+    }
+
+    private func isOnPage(_ item: XCUIElement) -> Bool {
+        guard item.exists else { return false }
+        let frame = item.frame
+        return page.frame.insetBy(dx: 0, dy: 3).contains(CGPoint(x: frame.midX, y: frame.midY))
+    }
+
+    private func scrollPage(towardsEnd: Bool) {
+        // Start at the leading edge, outside chapter buttons and rail cards.
+        // A short controlled drag leaves overlap between successive viewports.
+        let upper = page.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.23))
+        let lower = page.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.76))
+        (towardsEnd ? lower : upper).press(forDuration: 0.05, thenDragTo: towardsEnd ? upper : lower,
+                                          withVelocity: .slow, thenHoldForDuration: 0.12)
+    }
+
+    private func reveal(_ item: XCUIElement, needsHit: Bool = true,
+                        file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<8 {
+            if isOnPage(item) && (!needsHit || item.isHittable) { return }
+            // After expanding/collapsing content the target can move above the
+            // viewport. Recover in either direction rather than only swipe up.
+            let above = item.exists && item.frame.midY < page.frame.minY + 3
+            scrollPage(towardsEnd: !above)
+        }
+        XCTAssertTrue(isOnPage(item) && (!needsHit || item.isHittable), item.debugDescription,
+                      file: file, line: line)
+    }
+
+    private func tap(_ item: XCUIElement, expecting event: String) {
+        if !chrome.contains(where: { $0.identifier == item.identifier }) { reveal(item) }
+        XCTAssertTrue(item.isHittable, item.debugDescription)
+        item.tap()
+        expectEvents(event)
+    }
+
+    private func waitToTap(_ item: XCUIElement) {
+        wait(for: NSPredicate { _, _ in item.exists && item.isHittable }, on: item)
+        item.tap()
+    }
+
+    private func waitToDisappear(_ item: XCUIElement) {
+        wait(for: NSPredicate(format: "exists == false"), on: item)
+    }
+
+    private func expectEvents(_ event: String? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        if let event { events.append(event) }
+        let expected = scheme + "|" + events.joined(separator: ";")
+        // Exact ordered events detect duplicate callbacks and cross-wired hit areas.
+        wait(for: NSPredicate(format: "value == %@", expected), on: report, file: file, line: line)
+    }
+
+    private func wait(for predicate: NSPredicate, on item: XCUIElement,
+                      file: StaticString = #filePath, line: UInt = #line) {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: item)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 5), .completed,
+                       "\(predicate) for \(item.debugDescription)", file: file, line: line)
+    }
+
+    private func visibleLabels() -> String {
+        (app.staticTexts.allElementsBoundByIndex + app.buttons.allElementsBoundByIndex)
+            .map(\.label).joined(separator: "\n")
+    }
+
+    private func assertNoMadeUpMetadata(in text: String, file: StaticString = #filePath, line: UInt = #line) {
+        let invented = #"更新于|1970|2026/10/12|229\.7|11009|836|共\s*0\s*章|(?<!\d)0\s*字"#
+        XCTAssertNil(text.range(of: invented, options: .regularExpression), text, file: file, line: line)
     }
 
     private func capture(_ name: String) {
-        // Native simulator rendering, not an HTML mock or reference-image crop.
-        let image = XCTAttachment(screenshot: app.screenshot())
-        image.name = name
-        image.lifetime = .keepAlways
-        add(image)
-    }
-
-    private func assertSeparate(_ elements: [XCUIElement], file: StaticString = #filePath, line: UInt = #line) {
-        for (index, element) in elements.enumerated() {
-            XCTAssertTrue(element.exists, file: file, line: line)
-            XCTAssertGreaterThan(element.frame.width, 0, file: file, line: line)
-            XCTAssertGreaterThan(element.frame.height, 0, file: file, line: line)
-            for other in elements.dropFirst(index + 1) {
-                XCTAssertFalse(element.frame.intersects(other.frame),
-                    "Overlapping \(element.identifier) / \(other.identifier)", file: file, line: line)
-            }
-        }
-    }
-
-    /// 版式对齐参考图：封面卡 → 阅读/书架 → 分组·类型·更新 → 简介 → 目录 → 来源。
-    func testReferenceLayoutSections() {
-        launch()
-        let read = app.buttons["detail.read"]
-        let shelf = app.buttons["detail.shelfAction"]
-        // 两个 56pt 胶囊按钮：阅读占满剩余宽度，书架按内容宽度收窄，互不重叠。
-        XCTAssertEqual(read.frame.height, 56, accuracy: 2)
-        XCTAssertEqual(shelf.frame.height, 56, accuracy: 2)
-        XCTAssertGreaterThan(read.frame.width, shelf.frame.width)
-        XCTAssertLessThanOrEqual(read.frame.maxX, shelf.frame.minX + 0.5)
-        // 分组 / 类型 / 更新 三栏（分组可点，值就是当前分类）。
-        XCTAssertTrue(app.buttons["detail.changeCategory"].label.contains("随笔"),
-                      app.buttons["detail.changeCategory"].label)
-        XCTAssertEqual(app.staticTexts["detail.type.value"].label, "本地")
-        XCTAssertEqual(app.staticTexts["detail.update.value"].label, "未知")
-        // 来源卡显示书源名 + 换源。
-        let source = app.buttons["detail.changeSource"]
-        reveal(source)
-        XCTAssertTrue(source.label.contains("本地书籍"), source.label)
-        XCTAssertTrue(source.label.contains("换源"), source.label)
-        capture("detail-08-reference-layout")
-        scroll.swipeUp(velocity: .slow)
-        scroll.swipeUp(velocity: .slow)
-        capture("detail-09-reference-layout-bottom")
-    }
-
-    func testSourceBooksNeverOfferIntroEditing() {
-        for flags in [["--detail-source-book", "--detail-off-shelf"], ["--detail-source-book"]] {
-            launch(flags)
-            let description = app.staticTexts["detail.intro"]
-            reveal(description)
-            XCTAssertEqual(description.label, intro)
-            XCTAssertFalse(app.buttons["detail.editIntro"].exists)
-            XCTAssertFalse(app.buttons["编辑简介"].exists)
-            reveal(app.buttons["detail.toc"])
-            XCTAssertFalse(app.buttons["detail.editIntro"].exists)
-            capture(flags.contains("--detail-off-shelf") ? "detail-source-search-no-editor" : "detail-source-shelf-no-editor")
-            app.terminate()
-        }
-        launch()
-        let editor = app.buttons["detail.editIntro"]
-        reveal(editor)
-        editor.tap()
-        status("editor=1")
-    }
-
-    func testFullDetailMetadataAndNativeScreenshots() {
-        // Composition reference: photo_BAB718AA.png. Its book, cover, counts and
-        // timestamps are NOT test data. All displayed metadata comes from fixtures.
-        launch()
-        XCTAssertEqual(app.staticTexts["detail.title"].label, "林间札记")
-        XCTAssertTrue(app.staticTexts["detail.author"].label.contains("离线作者"))
-        XCTAssertEqual(app.staticTexts["detail.wordCount"].label, "65 字")
-        XCTAssertEqual(app.staticTexts["detail.category"].label, "随笔")
-        XCTAssertEqual(app.staticTexts["detail.status"].label, "在读")
-        for tag in ["幻想", "旅行", "成长", "见闻", "自然", "短篇"] {
-            XCTAssertTrue(app.staticTexts[tag].exists, tag)
-        }
-        XCTAssertTrue(app.buttons["detail.read"].label.contains("继续阅读"))
-        XCTAssertEqual(app.buttons["detail.shelfAction"].label, "移除书架")
-        status("chapters=3")
-        capture("detail-01-full-light-top")
-        let text = app.staticTexts["detail.intro"]
-        reveal(text)
-        XCTAssertEqual(text.label, intro)
-        XCTAssertGreaterThan(text.frame.height, 60, "Three explicit intro lines must remain multiline")
-        let toc = app.buttons["detail.toc"]
-        reveal(toc)
-        // A Button may combine its children. Inspect its label instead of relying
-        // on detail.count/detail.latest surviving parent identifier propagation.
-        XCTAssertTrue(toc.label.contains("共 3 章"), toc.label)
-        XCTAssertTrue(toc.label.contains("第三章 清晨出发"), toc.label)
-        XCTAssertFalse(toc.label.contains("更新于"), "No fixture chapter has an updateTime")
-        capture("detail-02-full-light-intro-toc")
-    }
-
-    func testAllCallbacksAreIsolatedAndNonDestructive() {
-        launch()
-        for id in ["detail.back", "detail.more"] {
-            let button = app.buttons[id]
-            XCTAssertEqual(button.frame.width, 46, accuracy: 1)
-            XCTAssertEqual(button.frame.height, 46, accuracy: 1)
-        }
-        let controls = ["detail.back", "detail.more", "detail.read", "detail.changeCategory",
-                        "detail.changeSource", "detail.shelfAction", "detail.editIntro", "detail.toc"]
-        for (index, id) in controls.enumerated() {
-            XCTAssertEqual(app.buttons.matching(identifier: id).count, 1, "Unique leaf identifier: \(id)")
-            let button = app.buttons[id]
-            reveal(button)
-            button.tap()
-            // Verify the entire vector after each tap: adjacent hit regions must
-            // not fire a different callback or accidentally invoke two actions.
-            let expected = actions.enumerated().map { "\($0.element)=\($0.offset <= index ? 1 : 0)" }
-                .joined(separator: ";")
-            status(expected)
-            status("onShelf=true;chapters=3;fixtureUnchanged=true")
-        }
-        XCTAssertEqual(app.alerts.count, 0, "Fixture removal must not open destructive dialogs")
-        XCTAssertTrue(app.staticTexts["detail.title"].exists, "Back callback is recorded, not real navigation")
-    }
-
-    func testMissingMetadataDoesNotInventCountsOrDates() {
-        launch(["--detail-missing", "--detail-dark"])
-        status("scheme=dark")
-        status("chapters=0")
-        XCTAssertFalse(app.staticTexts["detail.wordCount"].exists)
-        XCTAssertTrue(app.staticTexts["detail.author"].label.contains("作者未知"))
-        XCTAssertEqual(app.staticTexts["detail.category"].label, "未分类")
-        XCTAssertEqual(app.staticTexts["detail.status"].label, "未读")
-        XCTAssertTrue(app.buttons["detail.read"].label.contains("开始阅读"))
-        XCTAssertEqual(app.staticTexts["detail.intro"].label, "暂无简介")
-        capture("detail-03-missing-dark-top")
-        let toc = app.buttons["detail.toc"]
-        reveal(toc)
-        XCTAssertFalse(toc.label.contains("章"), "An unloaded empty catalog must not claim a chapter count")
-        XCTAssertFalse(toc.label.contains("最新"))
-        XCTAssertFalse(toc.label.contains("更新于"))
-        let visibleText = app.staticTexts.allElementsBoundByIndex.map(\.label).joined(separator: " ") + toc.label
-        for fabricated in ["229.7", "836", "11009", "1970", "2026/10/12", "共 0 章", "0 字", "更新于"] {
-            XCTAssertFalse(visibleText.contains(fabricated), fabricated)
-        }
-        capture("detail-04-missing-dark-intro-toc")
-    }
-
-    func test320PointDarkLayoutHasNoOverlapAndMultilineIntro() {
-        launch(["--detail-width-320", "--detail-dark"])
-        status("scheme=dark")
-        XCTAssertEqual(scroll.frame.width, 320, accuracy: 1, "Real native layout constrained to 320pt")
-        let left = scroll.frame.minX
-        let right = scroll.frame.maxX
-        let ids = ["detail.back", "detail.more", "detail.read", "detail.changeCategory", "detail.changeSource", "detail.shelfAction"]
-        let buttons = ids.map { app.buttons[$0] }
-        assertSeparate(buttons)
-        let title = app.staticTexts["detail.title"]
-        let cover = app.descendants(matching: .any).matching(identifier: "detail.cover").firstMatch
-        let metadata = [title, app.staticTexts["detail.author"], app.staticTexts["detail.wordCount"],
-                        app.staticTexts["detail.category"], app.staticTexts["detail.status"]]
-            + ["幻想", "旅行", "成长", "见闻", "自然", "短篇"].map { app.staticTexts[$0] }
-        assertSeparate([cover] + metadata)
-        assertSeparate(metadata + Array(buttons.dropFirst(2)))
-        for element in buttons + [cover] + metadata {
-            XCTAssertGreaterThanOrEqual(element.frame.minX, left - 1, element.identifier)
-            XCTAssertLessThanOrEqual(element.frame.maxX, right + 1, element.identifier)
-        }
-        capture("detail-05-320-dark-top")
-        let text = app.staticTexts["detail.intro"]
-        reveal(text)
-        XCTAssertEqual(text.label, intro)
-        XCTAssertGreaterThan(text.frame.height, 75, "Narrow intro wraps rather than truncates")
-        XCTAssertGreaterThanOrEqual(text.frame.minX, left)
-        XCTAssertLessThanOrEqual(text.frame.maxX, right)
-        capture("detail-06-320-dark-multiline-intro")
-        let editor = app.buttons["detail.editIntro"]
-        reveal(editor)
-        XCTAssertLessThanOrEqual(text.frame.maxY, editor.frame.minY)
-        let toc = app.buttons["detail.toc"]
-        reveal(toc)
-        XCTAssertLessThanOrEqual(editor.frame.maxY, toc.frame.minY)
-        XCTAssertGreaterThanOrEqual(toc.frame.minX, left)
-        XCTAssertLessThanOrEqual(toc.frame.maxX, right)
-        XCTAssertTrue(toc.label.contains("共 3 章"))
-        capture("detail-07-320-dark-toc")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 }

@@ -6,6 +6,10 @@ struct BookDetailView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
     @State var book: Book
+    var categoryBooks: [Book] = []
+    @State private var requestedChapter: Int?
+    @State private var selectedWork: Book?
+    @State private var authorLookup: (id: String, books: [Book])?
     @State private var chapters: [BookChapter] = []
     @State private var loading = true
     @State private var message: String?
@@ -104,23 +108,42 @@ struct BookDetailView: View {
         return current
     }
 
+    private var relatedWorks: BookDetailCopy.Works {
+        let fromCategory = categoryBooks.contains { $0.id == book.id && $0.origin == book.origin } ? categoryBooks : []
+        let known = (fromCategory + store.books).filter { store.isLocal($0) || store.source(for: $0.origin)?.isEnabled == true }
+        return BookDetailCopy.works(for: book, candidates: known,
+                                   authorResults: authorLookup?.id == authorLookupID ? (authorLookup?.books ?? []) : [])
+    }
+
+    private var authorLookupID: String {
+        book.origin + "\u{1f}" + (BookDetailCopy.authorKey(book.author) ?? "")
+    }
+
     var body: some View {
+        let works = relatedWorks
         BookDetailScreen(book: current, onShelf: onCurrentShelf,
             category: BookDetailMetadata.category(for: book), chapters: chapters,
             loading: loading, message: message, sourceType: sourceTypeLabel,
             onTypeChange: { kind in changeKind(kind) },
             sourceUpstream: BookUpstream.name(for: book, toc: store.cachedToc(book)),
             onBack: { dismiss() }, onMore: { showingMore = true },
-            onRead: { showingReader = true }, onCategory: { showingCategory = true },
+            onRead: { requestedChapter = nil; showingReader = true }, onCategory: { showingCategory = true },
             onSource: { showingSources = true },
             onShelfAction: {
                 if store.isOnShelf(book) { confirmingRemoval = true }
                 else { store.addToShelf(book) }
             },
-            onEditIntro: { if store.isLocal(book) { showingIntroEditor = true } }, onTOC: { showingTOC = true })
+            onEditIntro: { if store.isLocal(book) { showingIntroEditor = true } }, onTOC: { showingTOC = true },
+            onOpenChapter: { requestedChapter = $0.index; showingReader = true },
+            authorWorks: works.byAuthor, similarWorks: works.similar, onOpenWork: { selectedWork = $0 })
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .navigationDestination(isPresented: $showingReader) { ReaderView(book: current) }
+        .navigationDestination(isPresented: $showingReader) {
+            ReaderView(book: current, requestedChapter: requestedChapter)
+        }
+        .navigationDestination(item: $selectedWork) { work in
+            BookDetailView(book: work, categoryBooks: categoryBooks)
+        }
         .sheet(isPresented: $showingCategory) {
             NavigationStack {
                 List {
@@ -182,6 +205,27 @@ struct BookDetailView: View {
             Button("取消", role: .cancel) {}
         }
         .task(id: book.bookUrl) { await load() }
+        .task(id: authorLookupID) { await loadAuthorWorks() }
+    }
+
+    @MainActor private func loadAuthorWorks() async {
+        let id = authorLookupID
+        guard authorLookup?.id != id, relatedWorks.byAuthor.isEmpty,
+              let query = BookDetailCopy.authorQuery(book.author), query.count <= 100,
+              let source = store.source(for: book.origin), source.isEnabled,
+              BookDetailCopy.text(source.searchUrl) != nil else { return }
+        let results: [Book]
+        if let cached = SearchResultCache.cached(source: source.bookSourceUrl, key: query) {
+            results = cached
+        } else {
+            guard let found = await WebBook.searchWithTimeout(source: source, key: query) else { return }
+            guard !Task.isCancelled else { return }
+            SearchResultCache.store(found, source: source.bookSourceUrl, key: query)
+            results = found
+        }
+        guard !Task.isCancelled, id == authorLookupID else { return }
+        let key = BookDetailCopy.authorKey(query)
+        authorLookup = (id, results.filter { BookDetailCopy.authorKey($0.author) == key })
     }
 
     @MainActor
