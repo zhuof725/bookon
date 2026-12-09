@@ -22,6 +22,28 @@ struct ExploreView: View {
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
 
     var body: some View {
+        ExploreHomeViewport { feed }
+            .navigationTitle("探索")
+            .toolbar(.hidden, for: .navigationBar)
+            .sheet(item: $sheet) { item in
+                switch item {
+                case .add(let id):
+                    ExploreBoardEditor(board: nil) { store.add($0) }
+                        .id(id).environmentObject(appStore)
+                case .manage:
+                    ExploreManageSheet(store: store).environmentObject(appStore)
+                case .template(let id):
+                    ExploreWhitebirdPresetSheet { store.add($0) }
+                        .id(id).environmentObject(appStore)
+                case .edit(let board):
+                    ExploreBoardEditor(board: board) { store.update($0.first ?? board) }
+                        .environmentObject(appStore)
+                }
+            }
+            .accessibilityIdentifier("explore.page")
+    }
+
+    private var feed: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ExploreHomeHeader { menuButton }
@@ -40,25 +62,6 @@ struct ExploreView: View {
         }
         .scrollIndicators(.hidden)
         .refreshable { await store.refreshAll(onlyLoaded: true) }
-        .background { look.page.ignoresSafeArea() }
-        .navigationTitle("探索")
-        .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $sheet) { item in
-            switch item {
-            case .add(let id):
-                ExploreBoardEditor(board: nil) { store.add($0) }
-                    .id(id).environmentObject(appStore)
-            case .manage:
-                ExploreManageSheet(store: store).environmentObject(appStore)
-            case .template(let id):
-                ExploreWhitebirdPresetSheet { store.add($0) }
-                    .id(id).environmentObject(appStore)
-            case .edit(let board):
-                ExploreBoardEditor(board: board) { store.update($0.first ?? board) }
-                    .environmentObject(appStore)
-            }
-        }
-        .accessibilityIdentifier("explore.page")
     }
 
     private var emptyState: some View {

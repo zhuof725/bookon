@@ -1,5 +1,22 @@
 import SwiftUI
 
+/// Scroll content stays below the status bar; only the page color extends above it.
+struct ExploreHomeViewport<Content: View>: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.displayScale) private var displayScale
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GeometryReader { viewport in
+            content()
+                .padding(.top, 1 / displayScale)
+                .frame(width: viewport.size.width, height: viewport.size.height)
+                .clipped()
+        }
+        .background { ExploreLook(isDark: scheme == .dark).page.ignoresSafeArea() }
+    }
+}
+
 /// 保留标题行的横向留白与 59 pt 行高，动作区只放右上角的更多菜单。
 struct ExploreHomeHeader<Actions: View>: View {
     @Environment(\.colorScheme) private var scheme

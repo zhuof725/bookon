@@ -122,6 +122,20 @@ struct DetailHarnessView: View {
         }
         if !missing && arguments.contains("--detail-long-intro") { book.intro = DetailFixture.longIntro }
         if !missing && arguments.contains("--detail-cover") { book = DetailFixture.withCover(book) }
+        if arguments.contains("--detail-preview-tint") {
+            // A separate identity with no full-size cover on disk. The first
+            // frame has only the swatches prepared by the source preview.
+            book.bookUrl += "-preview-tint"
+            book.coverUrl = BookCoverLocation.localReference(for: book.bookUrl)
+            let key = BookDetailSwatches.coverKey(origin: book.origin, url: BookCoverLocation.url(for: book))
+            if BookDetailSwatches.preview(for: key) == nil {
+                let view = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).image { context in
+                    context.cgContext.setFillColor(UIColor(red: 0.06, green: 0.34, blue: 0.38, alpha: 1).cgColor)
+                    context.cgContext.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+                }
+                BookDetailSwatches.preparePreview(view, for: key)
+            }
+        }
         return book
     }
 

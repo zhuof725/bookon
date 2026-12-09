@@ -41,6 +41,8 @@ struct DiscoverCoverImage: View {
     let url: URL?
     /// 书源地址（Book.origin）：有书源时按书源请求头下载，图床校验 Referer/UA 也不会被拒。
     var origin: String? = nil
+    var preparesDetailTint = false
+    var usesExternalPlaceholder = false
     @State private var image: UIImage?
 
     var body: some View {
@@ -48,7 +50,7 @@ struct DiscoverCoverImage: View {
             Group {
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
-                } else {
+                } else if !usesExternalPlaceholder {
                     Rectangle().fill(Color(uiColor: .secondarySystemFill))
                 }
             }
@@ -58,25 +60,33 @@ struct DiscoverCoverImage: View {
         .task(id: url) { await load() }
     }
 
-    private func load() async {
+    @MainActor private func show(_ image: UIImage, for url: URL) {
+        if preparesDetailTint {
+            let key = BookDetailSwatches.coverKey(origin: origin, url: url)
+            BookDetailSwatches.preparePreview(image, for: key)
+        }
+        self.image = image
+    }
+
+    @MainActor private func load() async {
         guard let raw = url, let resolved = BookCoverLocation.resolve(raw) else { return }
         // 1) 内存缓存。
         if let cached = DiscoverCoverCache.shared.image(for: resolved) {
-            image = cached
+            show(cached, for: resolved)
             return
         }
         // 2) 本机磁盘缓存：退出页面再进来直接显示，不重新下载。
         if let data = CoverDiskCache.data(for: resolved),
            let decoded = RemoteCoverImageLoader.downsample(data, maxPixel: 600) {
             DiscoverCoverCache.shared.store(decoded, for: resolved)
-            image = decoded
+            show(decoded, for: resolved)
             return
         }
         // 3) 本地文件封面。
         guard resolved.scheme == "http" || resolved.scheme == "https" else {
             if let data = try? Data(contentsOf: resolved), let decoded = UIImage(data: data) {
                 DiscoverCoverCache.shared.store(decoded, for: resolved)
-                image = decoded
+                show(decoded, for: resolved)
             }
             return
         }
@@ -93,12 +103,13 @@ struct DiscoverCoverImage: View {
             payload = await Self.systemDownload(resolved)
         }
         await CoverLoadGate.shared.release()
-        guard let payload, let decoded = RemoteCoverImageLoader.downsample(payload, maxPixel: 600) else {
+        guard !Task.isCancelled, let payload,
+              let decoded = RemoteCoverImageLoader.downsample(payload, maxPixel: 600) else {
             // 失败时保持占位色块。
             return
         }
         DiscoverCoverCache.shared.store(decoded, for: resolved)
-        image = decoded
+        show(decoded, for: resolved)
     }
 
     /// 没有书源钩子时的兜底：系统请求（结果同样落到本机缓存）。

@@ -151,15 +151,18 @@ struct ExploreFixtureCanvas: View {
 
 @MainActor final class ExploreScrollProbe: ObservableObject {
     @Published var showTail = false
+    @Published var loadedNextPage = false
 }
 
 struct ExploreScrollFixture: View {
     @ObservedObject var probe: ExploreScrollProbe
+    var report: ([String: CGRect]) -> Void = { _ in }
     let onTail: () -> Void
 
     var body: some View {
-        let books = ExploreFixture.books + (5...8).map {
-            Book(bookUrl: "fixture://book/\($0)", name: "Fixture \($0)", origin: "fixture://source")
+        let books = ExploreFixture.books + (5...(probe.loadedNextPage ? 8 : 7)).map {
+            Book(bookUrl: "fixture://book/\($0)", name: "Fixture \($0)",
+                 coverUrl: "fixture://cover/\($0)", origin: "fixture://source")
         }
         ScrollView {
             ScrollViewReader { proxy in
@@ -168,12 +171,15 @@ struct ExploreScrollFixture: View {
                         .modifier(ExploreEndVisibility(axis: .horizontal, onVisible: onTail))
                         .id("load-next-page")
                 }
+                .environment(\.coverProbeScope, "append")
                 .onChange(of: probe.showTail) { _, show in
                     if show { proxy.scrollTo("load-next-page", anchor: .trailing) }
                 }
             }
         }
         .frame(width: ExploreFixture.width, height: 300)
+        .coordinateSpace(name: ExploreFrames.space)
+        .onPreferenceChange(ExploreFrames.self, perform: report)
     }
 }
 
@@ -232,10 +238,12 @@ struct ExploreTopicNavFixture: View {
     }
 
     private var home: some View {
-        ScrollView {
-            ExploreChartShelf(books: ExploreFixture.books)
+        ExploreHomeViewport {
+            ScrollView {
+                ExploreChartShelf(books: ExploreFixture.books)
+            }
+            .measureExploreFrame("home-scroll", in: .global)
         }
-        .background { Color.white.ignoresSafeArea() }
     }
 }
 
@@ -244,15 +252,16 @@ struct ExploreTopicNavFixture: View {
 struct DiscoverCoverImage: View {
     let url: URL?
     var origin: String? = nil
+    var preparesDetailTint = false
+    var usesExternalPlaceholder = false
     @Environment(\.coverProbeScope) private var scope
     private static let palette: [UInt32] = [0x6e5877, 0x216a72, 0x963920, 0x30457a, 0x986621]
 
     var body: some View {
-        if let url, url.scheme == "fixture", let index = Int(url.lastPathComponent),
-           Self.palette.indices.contains(index) {
+        if let url, url.scheme == "fixture", let index = Int(url.lastPathComponent), index >= 0 {
             Canvas { context, size in
                 let bounds = CGRect(origin: .zero, size: size)
-                context.fill(Path(bounds), with: .color(ExploreLook.rgb(Self.palette[index])))
+                context.fill(Path(bounds), with: .color(ExploreLook.rgb(Self.palette[index % Self.palette.count])))
                 let w = size.width, h = size.height
                 let disc = CGRect(x: w * 0.22, y: h * 0.19, width: w * 0.7, height: w * 0.7)
                 context.fill(Path(ellipseIn: disc), with: .color(.white.opacity(0.25)))

@@ -8,7 +8,7 @@ struct BookDetailScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.displayScale) private var displayScale
     @ThemePalette private var tone
-    @State private var coverTint: (key: String, swatches: BookDetailSwatches?)?
+    @State private var coverTint: (identity: String, swatches: BookDetailSwatches)?
     @State private var showsInfo = false
     @State private var changeGroupAfterDismissal = false
     @State private var atCoverTop = true
@@ -39,11 +39,17 @@ struct BookDetailScreen: View {
 
     private let horizontal: CGFloat = 20
     private var coverURL: URL? { BookCoverLocation.url(for: book) }
-    private var coverKey: String { book.origin + "\u{1f}" + (coverURL?.absoluteString ?? "") }
+    private var coverKey: String { BookDetailSwatches.coverKey(origin: book.origin, url: coverURL) }
+    private var bookIdentity: String { book.origin + "\u{1f}" + book.id }
+    private var currentSwatches: BookDetailSwatches? {
+        if let coverTint, coverTint.identity == bookIdentity { return coverTint.swatches }
+        return BookDetailSwatches.preview(for: coverKey)
+    }
     private var heroColors: BookDetailHeroColors {
-        BookDetailHeroColors(swatches: coverTint?.key == coverKey ? coverTint?.swatches : nil,
+        BookDetailHeroColors(swatches: currentSwatches,
                              themeAccent: theme.swatches(for: scheme).accent, isDark: scheme == .dark)
     }
+    private var chromeBackground: Color { atCoverTop ? heroColors.top : tone.backgroundEnd }
     private var readable: [BookChapter] { chapters.filter { !$0.isVolume && !$0.url.isEmpty } }
     private var hasStarted: Bool {
         book.durChapterIndex > 0 || book.durChapterPos > 0 || BookDetailCopy.text(book.durChapterTitle) != nil
@@ -73,6 +79,10 @@ struct BookDetailScreen: View {
         }
         .foregroundStyle(tone.primary)
         .background(tone.backgroundEnd, ignoresSafeAreaEdges: .all)
+        .onChange(of: bookIdentity, initial: true) { _, identity in
+            guard coverTint?.identity != identity else { return }
+            coverTint = BookDetailSwatches.preview(for: coverKey).map { (identity, $0) }
+        }
         .sheet(isPresented: $showsInfo, onDismiss: showCategoryIfNeeded) { infoSheet }
     }
 
@@ -82,15 +92,17 @@ struct BookDetailScreen: View {
                 // 和探索专题一样，将滚动视口放在系统导航安全区之内。
                 .padding(.top, 1 / displayScale)
                 .frame(width: viewport.size.width, height: viewport.size.height)
-                .background(atCoverTop ? heroColors.top : tone.backgroundEnd, ignoresSafeAreaEdges: [])
                 .clipped()
         }
+        // The destination paints its own top safe area before UIKit finishes
+        // switching the toolbar during a push or interactive pop.
+        .background(chromeBackground, ignoresSafeAreaEdges: [.top, .horizontal])
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar(.visible, for: .navigationBar)
-        .toolbarBackground(atCoverTop ? heroColors.top : .clear, for: .navigationBar)
-        .toolbarBackground(atCoverTop ? .visible : .hidden, for: .navigationBar)
+        .toolbarBackground(chromeBackground, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(atCoverTop ? .dark : scheme, for: .navigationBar)
         .toolbar {
             leadingControl
@@ -235,9 +247,15 @@ struct BookDetailScreen: View {
         BookDetailPortraitLayout {
             let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
             let key = coverKey
+            let identity = bookIdentity
             BookCoverImage(url: coverURL, pixelSize: 900, origin: book.origin, onImage: { image in
-                let swatches = image.flatMap(BookDetailSwatches.sample)
-                if coverTint?.key != key || coverTint?.swatches != swatches { coverTint = (key, swatches) }
+                // Detail metadata may replace the URL while this view is loading.
+                // Keep the last real tint for this book until a new image arrives.
+                guard let image, let swatches = BookDetailSwatches.sample(image) else { return }
+                guard coverTint?.identity != identity || coverTint?.swatches != swatches else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    coverTint = (identity, swatches)
+                }
             })
                 .id(key)
                 .clipShape(shape)

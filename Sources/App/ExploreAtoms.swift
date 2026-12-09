@@ -167,11 +167,21 @@ struct ExploreReferenceCover: View {
         let look = ExploreLook(isDark: scheme == .dark)
         let shape = RoundedRectangle(cornerRadius: size.radius)
         ZStack(alignment: .leading) {
-            look.placeholder
+            look.placeholder.overlay {
+                if let book {
+                    Text(book.name)
+                        .font(.system(size: size.width < 60 ? 9 : 11, weight: .medium))
+                        .foregroundStyle(look.title)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .padding(.horizontal, 7)
+                }
+            }
             if let book, let url = BookCoverLocation.url(for: book) {
-                DiscoverCoverImage(url: url, origin: book.origin)
+                DiscoverCoverImage(url: url, origin: book.origin, preparesDetailTint: true,
+                                   usesExternalPlaceholder: true)
                     .id(url)
-                    .opacity(look.isDark ? 0.86 : 1)
+                if look.isDark { Color.black.opacity(0.14) }
                 LinearGradient(stops: [
                     .init(color: .white.opacity(0.35), location: 0),
                     .init(color: .black.opacity(0.18), location: 0.28),

@@ -37,17 +37,34 @@ struct ExploreAsymmetricShelf<Tail: View>: View {
     let books: [Book]
     @ViewBuilder let tail: () -> Tail
 
+    private struct Column: Identifiable {
+        let top: Book
+        let bottom: Book?
+        var id: Book.ID { top.id }
+    }
+
+    private var columns: [Column] {
+        stride(from: 1, to: books.count, by: 2).map { index in
+            let next = index + 1
+            return Column(top: books[index], bottom: books.indices.contains(next) ? books[next] : nil)
+        }
+    }
+
     var body: some View {
         if let first = books.first {
-            let pairs = ExploreShelfRows.groups(Array(books.dropFirst()), size: 2)
             ExploreRail(spacing: 12, trailing: 28, top: 6, bottom: 26) {
                 ExploreCoverLink(book: first, size: .main, categoryBooks: books)
-                ForEach(pairs.indices, id: \.self) { index in
+                ForEach(columns) { column in
                     VStack(alignment: .leading, spacing: 12) {
-                        ForEach(pairs[index]) { book in
-                            ExploreCoverLink(book: book, size: .mini, categoryBooks: books)
+                        ExploreCoverLink(book: column.top, size: .mini, categoryBooks: books)
+                        if let bottom = column.bottom {
+                            ExploreCoverLink(book: bottom, size: .mini, categoryBooks: books)
                         }
                     }
+                    // Each lazy child is one full-height column. An odd batch leaves
+                    // only its trailing bottom slot open; an append fills it in place.
+                    .frame(width: ExploreReferenceCover.Size.mini.width,
+                           height: ExploreReferenceCover.Size.main.height, alignment: .topLeading)
                 }
                 tail()
             }

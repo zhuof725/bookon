@@ -52,6 +52,22 @@ final class DetailTests: XCTestCase {
         add(XCTAttachment(screenshot: last))
     }
 
+    func testNativeDetailUsesPreviewTintWithoutFullSizeCover() throws {
+        launch(["--detail-native-chrome", "--detail-preview-tint"])
+        let back = chrome[0].frame
+        let painted = app.screenshot()
+        let bar = try pixel(in: painted, at: CGPoint(x: app.frame.midX, y: back.midY))
+        XCTAssertGreaterThan(bar[1] - bar[0], 20, "The preview tint is visible even before the detail image loads")
+        let status = try pixel(in: painted, at: CGPoint(x: 18, y: back.minY * 0.35))
+        let edge = try pixel(in: painted, at: CGPoint(x: page.frame.minX + 9, y: page.frame.minY + 5))
+        assertRGB(status, bar, within: 15)
+        assertRGB(edge, bar, within: 15)
+        let attachment = XCTAttachment(screenshot: painted)
+        attachment.name = "Detail – preview tint with no full-size cover"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testCenteredPortraitAndFixedChrome() {
         launch(["--detail-cover"])
         assertHero()

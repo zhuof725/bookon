@@ -33,16 +33,20 @@ final class ExploreVisualTests: XCTestCase {
     }
 
     @MainActor func testAsymmetricShelf() async throws {
-        let frames = try await capture(.asymmetric, name: "Asymmetric shelf", keys: ["asymmetric-0", "asymmetric-1", "asymmetric-2"])
+        let keys = Set((0...4).map { "asymmetric-\($0)" })
+        let frames = try await capture(.asymmetric, name: "Asymmetric shelf", keys: keys)
         let main = try XCTUnwrap(frames["asymmetric-0"])
-        let top = try XCTUnwrap(frames["asymmetric-1"])
-        let bottom = try XCTUnwrap(frames["asymmetric-2"])
         check(main, x: 32, width: 156, height: 236)
-        check(top, x: 200, width: 74, height: 112)
-        check(bottom, x: 200, width: 74, height: 112)
-        XCTAssertEqual(top.minY, main.minY, accuracy: 0.5)
-        XCTAssertEqual(bottom.minY - top.maxY, 12, accuracy: 0.5)
-        XCTAssertEqual(bottom.maxY, main.maxY, accuracy: 0.5)
+        for column in 0..<2 {
+            let top = try XCTUnwrap(frames["asymmetric-\(column * 2 + 1)"])
+            let bottom = try XCTUnwrap(frames["asymmetric-\(column * 2 + 2)"])
+            let x = CGFloat(200 + 86 * column)
+            check(top, x: x, width: 74, height: 112)
+            check(bottom, x: x, width: 74, height: 112)
+            XCTAssertEqual(top.minY, main.minY, accuracy: 0.5)
+            XCTAssertEqual(bottom.minY - top.maxY, 12, accuracy: 0.5)
+            XCTAssertEqual(bottom.maxY, main.maxY, accuracy: 0.5)
+        }
     }
 
     @MainActor func testChartColumns() async throws {
@@ -65,10 +69,26 @@ final class ExploreVisualTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         let probe = ExploreScrollProbe()
         let ready = expectation(description: "Horizontal end entered the viewport")
+        let lastTopVisible = expectation(description: "Unpaired top cover reached the viewport")
+        let paired = expectation(description: "New book filled the last bottom slot")
         var reachedTail = false
-        let host = UIHostingController(rootView: ExploreScrollFixture(probe: probe) {
+        var frames: [String: CGRect] = [:]
+        var original: CGRect?
+        var didPair = false
+        let host = UIHostingController(rootView: ExploreScrollFixture(probe: probe, report: { update in
+            frames = update
+            guard let top = update["append-7"], top.maxX > 0, top.minX < ExploreFixture.width else { return }
+            if original == nil, probe.showTail {
+                original = top
+                lastTopVisible.fulfill()
+            }
+            if update["append-8"] != nil, !didPair {
+                didPair = true
+                paired.fulfill()
+            }
+        }, onTail: {
             if !reachedTail { reachedTail = true; ready.fulfill() }
-        })
+        }))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true; previous?.makeKey() }
@@ -76,7 +96,16 @@ final class ExploreVisualTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertFalse(reachedTail, "A lazily created offscreen tail must not fetch the next page")
         probe.showTail = true
-        await fulfillment(of: [ready], timeout: 5)
+        await fulfillment(of: [ready, lastTopVisible], timeout: 5)
+        XCTAssertNil(frames["append-8"], "An incomplete column may only be filled by a real book")
+        probe.loadedNextPage = true
+        await fulfillment(of: [paired], timeout: 5)
+        let originalTop = try XCTUnwrap(original)
+        let top = try XCTUnwrap(frames["append-7"])
+        let bottom = try XCTUnwrap(frames["append-8"])
+        XCTAssertEqual(top.minX, originalTop.minX, accuracy: 1, "Existing books should not move when the column fills")
+        XCTAssertEqual(bottom.minX, top.minX, accuracy: 0.5)
+        XCTAssertEqual(bottom.minY - top.maxY, 12, accuracy: 0.5)
     }
 
     @MainActor func testStackTopicFanAndBookRows() async throws {
@@ -95,18 +124,29 @@ final class ExploreVisualTests: XCTestCase {
 
     @MainActor func testBentoTopicKeepsFeaturedPairOverGrid() async throws {
         let keys: Set<String> = ["topic-0-wide", "topic-1-wide", "topic-2-wide", "topic-3-wide"]
-        let frames = try await capture(.topicBento, name: "Bento topic detail", keys: keys)
-        let first = try XCTUnwrap(frames["topic-0-wide"])
-        let second = try XCTUnwrap(frames["topic-1-wide"])
-        let third = try XCTUnwrap(frames["topic-2-wide"])
-        let fourth = try XCTUnwrap(frames["topic-3-wide"])
-        XCTAssertGreaterThan(first.minY, 8)
-        XCTAssertEqual(first.minY, second.minY, accuracy: 0.5)
-        XCTAssertEqual(first.width, second.width, accuracy: 0.5)
-        XCTAssertEqual(first.minX, third.minX, accuracy: 0.5)
-        XCTAssertEqual(second.minX, fourth.minX, accuracy: 0.5)
-        XCTAssertGreaterThan(second.minX, first.maxX)
-        XCTAssertGreaterThan(third.minY, first.maxY)
+        for scheme in [ColorScheme.light, .dark] {
+            let frames = try await capture(.topicBento, scheme: scheme, name: "Bento topic detail – \(scheme)", keys: keys) { image, frames in
+                let first = try XCTUnwrap(frames["topic-0-wide"])
+                let page = try pixel(in: image, at: CGPoint(x: 6, y: 5), scale: 2)
+                let featured = try pixel(in: image, at: CGPoint(x: 6, y: first.midY), scale: 2)
+                XCTAssertLessThanOrEqual((featured.max() ?? 0) - (featured.min() ?? 0), 8,
+                                         "The featured section must not introduce a saturated slab")
+                for (actual, base) in zip(featured, page) {
+                    XCTAssertEqual(Double(actual), Double(base), accuracy: 29)
+                }
+            }
+            let first = try XCTUnwrap(frames["topic-0-wide"])
+            let second = try XCTUnwrap(frames["topic-1-wide"])
+            let third = try XCTUnwrap(frames["topic-2-wide"])
+            let fourth = try XCTUnwrap(frames["topic-3-wide"])
+            XCTAssertGreaterThan(first.minY, 8)
+            XCTAssertEqual(first.minY, second.minY, accuracy: 0.5)
+            XCTAssertEqual(first.width, second.width, accuracy: 0.5)
+            XCTAssertEqual(first.minX, third.minX, accuracy: 0.5)
+            XCTAssertEqual(second.minX, fourth.minX, accuracy: 0.5)
+            XCTAssertGreaterThan(second.minX, first.maxX)
+            XCTAssertGreaterThan(third.minY, first.maxY)
+        }
     }
 
     @MainActor func testStackTopicNavbarCoversStatusAreaWhileScrolling() async throws {
@@ -115,15 +155,21 @@ final class ExploreVisualTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = .light
         let probe = ExploreTopicNavProbe()
+        let homeReady = expectation(description: "Explore scroll viewport is laid out")
         let loading = expectation(description: "Unloaded topic destination is visible")
         let opened = expectation(description: "First cover is laid out after loading")
         let scrolled = expectation(description: "End of topic has scrolled into view")
         var frames: [String: CGRect] = [:]
+        var didLayoutHome = false
         var didOpen = false
         var didScroll = false
         var didLoadViewport = false
         let host = UIHostingController(rootView: ExploreTopicNavFixture(probe: probe, style: .stack) { update in
             frames = update
+            if update["home-scroll"] != nil && !didLayoutHome {
+                didLayoutHome = true
+                homeReady.fulfill()
+            }
             if update["topic-viewport"] != nil && !didLoadViewport {
                 didLoadViewport = true
                 loading.fulfill()
@@ -142,11 +188,14 @@ final class ExploreVisualTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true; previous?.makeKey() }
         window.layoutIfNeeded()
+        await fulfillment(of: [homeReady], timeout: 6)
+        let safeTop = window.safeAreaInsets.top
+        XCTAssertGreaterThan(safeTop, 24, "Fixture must keep the native status-bar safety region")
+        let homeScroll = try XCTUnwrap(frames["home-scroll"])
+        XCTAssertGreaterThanOrEqual(homeScroll.minY, safeTop - 1)
         probe.open = true
         await fulfillment(of: [loading], timeout: 6)
         try await Task.sleep(for: .milliseconds(450))
-        let safeTop = window.safeAreaInsets.top
-        XCTAssertGreaterThan(safeTop, 24, "Fixture must keep the native status-bar safety region")
         let bar = try XCTUnwrap(visibleNavigationBar(in: window))
         let viewportTop = bar.convert(bar.bounds, to: window).maxY
         try assertBlueHeader(in: window, safeTop: safeTop, viewportTop: viewportTop, name: "Topic while loading")
@@ -220,8 +269,24 @@ final class ExploreVisualTests: XCTestCase {
         XCTAssertEqual(frame.height, height, accuracy: 0.5, file: file, line: line)
     }
 
+    @MainActor private func pixel(in image: UIImage, at point: CGPoint, scale: CGFloat) throws -> [UInt8] {
+        let artwork = try XCTUnwrap(image.cgImage)
+        let origin = CGPoint(x: floor(point.x * scale), y: floor(point.y * scale))
+        let cell = try XCTUnwrap(artwork.cropping(to: CGRect(origin: origin, size: CGSize(width: 1, height: 1))))
+        let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var rgb = [UInt8](repeating: 0, count: 4)
+        try rgb.withUnsafeMutableBytes { buffer in
+            let sample = try XCTUnwrap(CGContext(data: buffer.baseAddress, width: 1, height: 1,
+                bitsPerComponent: 8, bytesPerRow: 4, space: sRGB,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue))
+            sample.draw(cell, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        }
+        return Array(rgb.prefix(3))
+    }
+
     @MainActor private func capture(_ panel: ExploreFixtureCanvas.Panel, scheme: ColorScheme = .light,
-                                    name: String, keys: Set<String>) async throws -> [String: CGRect] {
+                                    name: String, keys: Set<String>,
+                                    inspect: (UIImage, [String: CGRect]) throws -> Void = { _, _ in }) async throws -> [String: CGRect] {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.windows.first(where: \.isKeyWindow)
         let window = UIWindow(windowScene: scene)
@@ -262,6 +327,7 @@ final class ExploreVisualTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        try inspect(image, frames)
         return frames
     }
 }

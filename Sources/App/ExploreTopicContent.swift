@@ -15,7 +15,6 @@ struct ExploreTopicContent<Tail: View>: View {
 
     private var look: ExploreLook { ExploreLook(isDark: scheme == .dark) }
     private var secondary: Color { look.isDark ? look.secondary : ExploreLook.rgb(0x68686d) }
-    private var warmCaption: Color { ExploreLook.rgb(0xffe1d5) }
 
     var body: some View {
         GeometryReader { viewport in
@@ -44,8 +43,10 @@ struct ExploreTopicContent<Tail: View>: View {
             .clipped()
             .accessibilityIdentifier(style == .stack ? "explore.topic.detail.stack" : "explore.topic.detail.bento")
         }
-        // Any space exposed by a pull or inset change matches the toolbar and hero.
-        .background { style == .stack ? palette.top : look.page }
+        // Use the same opaque top backing as the toolbar while this destination
+        // is entering or leaving the navigation stack.
+        .background(style == .stack ? palette.top : look.page, ignoresSafeAreaEdges: [.top, .horizontal])
+        .background(look.page, ignoresSafeAreaEdges: .all)
     }
 
     private func bookList(width: CGFloat) -> some View {
@@ -166,7 +167,7 @@ struct ExploreTopicContent<Tail: View>: View {
                             .foregroundStyle(secondary)
                             .lineLimit(1)
                     }
-                    bookCaption(book, featured: false)
+                    bookCaption(book)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.forward")
@@ -215,20 +216,26 @@ struct ExploreTopicContent<Tail: View>: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("焦点必看")
                     .font(.title2.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(look.title)
                     .accessibilityAddTraits(.isHeader)
                 Text("本专题精选代表作")
                     .font(.subheadline)
-                    .foregroundStyle(warmCaption)
+                    .foregroundStyle(secondary)
             }
             bentoGrid(books.prefix(2), width: width, featured: true)
         }
         .frame(width: width, alignment: .leading)
-        .padding(.vertical, 26)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
         .background {
-            LinearGradient(colors: [ExploreLook.rgb(0x864e38), ExploreLook.rgb(0x6d3b2b)],
-                           startPoint: .top, endPoint: .bottom)
+            // Both edges meet the surrounding page color. The artwork, not a
+            // full-width solid block, should carry the section's accent colors.
+            LinearGradient(stops: [
+                .init(color: look.page, location: 0),
+                .init(color: ExploreLook.rgb(look.isDark ? 0x17171a : 0xf2f2f6), location: 0.55),
+                .init(color: look.page, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("explore.topic.detail.featured")
@@ -248,7 +255,7 @@ struct ExploreTopicContent<Tail: View>: View {
                             width: columnWidth, height: columnWidth * 1.52, radius: 4,
                             shadow: featured ? 0.30 : 0.17, blur: 8, y: 6
                         ))
-                        bookCaption(book, featured: featured)
+                        bookCaption(book)
                     }
                     .frame(width: columnWidth, alignment: .leading)
                     .contentShape(Rectangle())
@@ -260,19 +267,19 @@ struct ExploreTopicContent<Tail: View>: View {
         .frame(width: width)
     }
 
-    private func bookCaption(_ book: Book, featured: Bool) -> some View {
+    private func bookCaption(_ book: Book) -> some View {
         let fallback = nonblank(book.kind) ?? nonblank(book.originName)
         let detail = style == .bento ? nonblank(book.lastChapter) ?? fallback : fallback
         let meta = [nonblank(book.author), detail].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 4) {
             Text(book.name)
                 .font(.headline)
-                .foregroundStyle(featured ? .white : look.title)
+                .foregroundStyle(look.title)
                 .lineLimit(2)
             if !meta.isEmpty {
                 Text(meta)
                     .font(.subheadline)
-                    .foregroundStyle(featured ? warmCaption : secondary)
+                    .foregroundStyle(secondary)
                     .lineLimit(2)
             }
         }

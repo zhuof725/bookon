@@ -73,6 +73,35 @@ struct BookDetailSwatches: Equatable, Sendable {
     let dominant: RGB
     let companion: RGB?
 
+    private final class PreviewSample {
+        weak var image: UIImage?
+        let swatches: BookDetailSwatches?
+
+        init(image: UIImage) {
+            self.image = image
+            swatches = BookDetailSwatches.sample(image)
+        }
+    }
+
+    @MainActor private static let previews: NSCache<NSString, PreviewSample> = {
+        let cache = NSCache<NSString, PreviewSample>()
+        cache.countLimit = 400
+        return cache
+    }()
+
+    static func coverKey(origin: String?, url: URL?) -> String {
+        (origin ?? "") + "\u{1f}" + (url?.absoluteString ?? "")
+    }
+
+    @MainActor static func preparePreview(_ image: UIImage, for key: String) {
+        guard previews.object(forKey: key as NSString)?.image !== image else { return }
+        previews.setObject(PreviewSample(image: image), forKey: key as NSString)
+    }
+
+    @MainActor static func preview(for key: String) -> Self? {
+        previews.object(forKey: key as NSString)?.swatches
+    }
+
     private struct Bucket {
         var weight = 0.0
         var red = 0.0
