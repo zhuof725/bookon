@@ -118,7 +118,13 @@ final class ReaderSettingsPanelTests: XCTestCase {
 
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element.isHittable, "\(element) must be tappable", file: file, line: line)
-        element.tap()
+        if element.elementType == .switch {
+            // SwiftUI exposes the entire labeled row. A center tap hits the
+            // label, not the native switch at the trailing edge.
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        } else {
+            element.tap()
+        }
     }
 
     private func expectState(_ tokens: [String], file: StaticString = #filePath, line: UInt = #line) {
