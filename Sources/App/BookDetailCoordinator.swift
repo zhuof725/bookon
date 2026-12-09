@@ -109,10 +109,14 @@ struct BookDetailView: View {
     }
 
     private var relatedWorks: BookDetailCopy.Works {
-        let fromCategory = categoryBooks.contains { $0.id == book.id && $0.origin == book.origin } ? categoryBooks : []
-        let known = (fromCategory + store.books).filter { store.isLocal($0) || store.source(for: $0.origin)?.isEnabled == true }
-        return BookDetailCopy.works(for: book, candidates: known,
-                                   authorResults: authorLookup?.id == authorLookupID ? (authorLookup?.books ?? []) : [])
+        func isAvailable(_ candidate: Book) -> Bool {
+            store.isLocal(candidate) || store.source(for: candidate.origin)?.isEnabled == true
+        }
+        let lookup = authorLookup?.id == authorLookupID ? (authorLookup?.books ?? []) : []
+        return BookDetailCopy.works(for: book,
+                                   categoryBooks: categoryBooks.filter(isAvailable),
+                                   shelfBooks: store.books.filter(isAvailable),
+                                   authorResults: lookup.filter(isAvailable))
     }
 
     private var authorLookupID: String {

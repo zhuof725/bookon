@@ -109,6 +109,9 @@ struct ReaderView: View {
     @State private var scrollErrors: [Int: String] = [:]
     @State private var scrollProgress = ReaderScrollProgress()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var systemColorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceSettingsMotion
+    @State private var settingsDestination: ReaderSettingsDestination?
     /// 本次阅读会话的起点与章节足迹（只统计，不用于恢复进度）。
     @State private var statsStart: Date?
     @State private var statsChapters: Set<Int> = []
@@ -155,9 +158,23 @@ struct ReaderView: View {
     @StateObject private var manga = MangaSession()
 
     private func toggleBars() {
+        if showSettings { closeReaderSettings(); return }
         if !showBars { persistContinuousProgress(); syncMenuProgress() }
         withAnimation(.easeInOut(duration: 0.18)) { showBars.toggle() }
     }
+
+    private func openReaderSettings() {
+        guard readerChromeMounted else { return }
+        persistContinuousProgress()
+        syncMenuProgress()
+        withAnimation(reduceSettingsMotion ? nil : .easeInOut(duration: 0.25)) { showSettings = true }
+    }
+
+    private func closeReaderSettings() {
+        withAnimation(reduceSettingsMotion ? nil : .easeInOut(duration: 0.22)) { showSettings = false }
+    }
+
+    private var systemReaderMode: ReaderDayNightMode { systemColorScheme == .dark ? .night : .day }
 
     /// 漫画阅读器自带顶部/底部面板；它在的时候不要再叠阅读器面板（漫画页上会出两套菜单）。
     private var mangaReaderMounted: Bool {
@@ -275,7 +292,8 @@ struct ReaderView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .statusBarHidden(true)
+        .statusBarHidden(!(showSettings && readerChromeMounted))
+        .onChange(of: systemReaderMode, initial: true) { _, mode in settings.syncSystemAppearance(mode) }
         .modifier(SourceToneChangeReloader(
             bookOrigin: book.origin,
             chapterTitle: chapters.indices.contains(index) ? chapters[index].title : nil,
@@ -291,7 +309,7 @@ struct ReaderView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if showBars && readerChromeMounted {
+            if showBars && !showSettings && readerChromeMounted {
                 ReaderBottomChrome(chapter: readerChapterTitle, positionLabel: readerPositionLabel,
                     progress: $menuProgress, canScrub: canScrubReader,
                     canPrevious: !loading && readableIndex(from: index - 1, direction: -1) != nil,
@@ -303,7 +321,7 @@ struct ReaderView: View {
                     onSpeech: {
                         if bookAudio.chapterURL != nil { bookAudio.toggle() } else { showAloudPanel = true }
                     },
-                    onSearch: { showReaderSearch = true }, onSettings: { showSettings = true },
+                    onSearch: { showReaderSearch = true }, onSettings: { openReaderSettings() },
                     onSpeechLongPress: {
                         guard bookAudio.chapterURL != nil else { return }
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -407,63 +425,6 @@ struct ReaderView: View {
                            onSelect: { target in showToc = false; openChapter(target) },
                            onRefresh: tocRefreshAction)
         }
-        .sheet(isPresented: $showSettings) {
-            NavigationStack {
-                Form {
-                    ReaderAppearanceControls(settings: settings)
-                        .independentGlassRow()
-                    Section("阅读方式") {
-                        Picker("方式", selection: $settings.pageMode) {
-                            Text("滚动").tag(0)
-                            Text("翻页").tag(1)
-                        }
-                        .pickerStyle(.segmented)
-                        if settings.pageMode == 1 {
-                            Picker("翻页动画", selection: $settings.pageTurnStyle) {
-                                ForEach(PageTurnStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
-                            }
-                            .pickerStyle(.segmented)
-                        }
-                    }
-                    .independentGlassRow()
-                    ReaderTypographyControls(settings: settings)
-                        .independentGlassRow()
-                    Section {
-                        ReaderSettingsLinkRow(symbol: "textformat", title: "字体管理",
-                                              detail: readingFonts.selectedDisplayName,
-                                              identifier: "reader.fontManager") {
-                            FontManagerView()
-                        }
-                        ReaderSettingsLinkRow(symbol: "textformat.size", title: "章节标题样式",
-                                              detail: settings.chapterTitleIsDefault ? "默认" : "自定义",
-                                              identifier: "reader.chapterTitleStyle") {
-                            ChapterTitleStyleEditor(settings: settings)
-                        }
-                        ReaderSettingsLinkRow(symbol: "waveform", title: "朗读引擎管理",
-                                              identifier: "reader.speakEngines") {
-                            SpeakEngineList(aloud: aloud)
-                        }
-                        ReaderSettingsLinkRow(symbol: "bubble.right", title: "段评气泡",
-                                              identifier: "reader.bubbleStyles") {
-                            BubbleStyleSettingsView()
-                        }
-                    } header: {
-                        Text("更多设置")
-                    }
-                    .independentGlassRow()
-                }
-                .foregroundStyle(palette.primary)
-                .scrollContentBackground(.hidden)
-                .background { AppThemeCanvas().ignoresSafeArea() }
-                .safeAreaInset(edge: .top, spacing: 8) {
-                    ReaderAppearancePreview(settings: settings).padding(.horizontal, 16)
-                }
-                .navigationTitle("阅读设置")
-                .navigationBarTitleDisplayMode(.inline)
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
         .overlay {
             if loading && (!text.isEmpty || !blocks.isEmpty || !pages.isEmpty) {
                 ZStack {
@@ -496,6 +457,8 @@ struct ReaderView: View {
                     .zIndex(10)
             }
         }
+        .overlay { readerSettingsLayer }
+        .sheet(item: $settingsDestination) { readerSettingsSheet($0) }
         .sheet(item: $commentTarget) { target in
             if let u = URL(string: target.url) {
                 CommentSheet(url: u, content: target.content)
@@ -593,6 +556,48 @@ struct ReaderView: View {
             attachAloudHost()
             await start()
             readingActiveSince = Date()
+        }
+    }
+
+    @ViewBuilder private var readerSettingsLayer: some View {
+        if showSettings && readerChromeMounted {
+            ReaderSettingsGlassBackdrop(settings: settings, onDismiss: closeReaderSettings,
+                                        onOpen: { settingsDestination = $0 })
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private func readerSettingsSheet(_ destination: ReaderSettingsDestination) -> some View {
+        if destination == .speech {
+            AloudVoiceSheet(aloud: aloud, currentBook: book, currentChapter: currentChapterItem,
+                            onUseSourceTone: { source, tone in await useSourceToneAudio(source: source, tone: tone) },
+                            onStopSourceAudio: {
+                                guard SourceToneAudio.isActive(bookUrl: book.bookUrl) else { return }
+                                bookAudio.stop()
+                                SourceToneAudio.deactivate(bookUrl: book.bookUrl)
+                                BookKindStore.save(.text, bookUrl: book.bookUrl)
+                                forceAudioPlayer = false
+                            }, showsReaderSpeed: true)
+        } else {
+            NavigationStack {
+                readerSettingsPage(destination)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { settingsDestination = nil }
+                                .accessibilityIdentifier("reader.settings.done")
+                        }
+                    }
+            }
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder private func readerSettingsPage(_ destination: ReaderSettingsDestination) -> some View {
+        switch destination {
+        case .bubbles: BubbleStyleSettingsView()
+        case .title: ChapterTitleStyleEditor(settings: settings)
+        case .fonts: FontManagerView()
+        default: ReaderSettingsForm(settings: settings, destination: destination)
         }
     }
 
@@ -1099,9 +1104,9 @@ struct ReaderView: View {
             ReaderContinuousScrollView(chapters: scrollChapters.map { chapter in
                 ReaderScrollChapter(id: chapter.id, revision: chapter.revision,
                                     content: AnyView(scrollChapterBody(chapter)),
-                                    appearanceID: "\(settings.paperSignature)-\(scrollBoundaryRevision(for: chapter.id))")
+                                    appearanceID: "\(settings.paperSignature)|\(settings.highlightStyle)|\(scrollBoundaryRevision(for: chapter.id))")
             }, request: scrollRequest,
-                layoutID: "\(settings.typographyValues)|\(readingFonts.selectedPostScriptName)|\(settings.chapterTitleSignature)",
+                layoutID: "\(settings.typographyValues)|\(readingFonts.selectedPostScriptName)|\(settings.chapterTitleSignature)|\(settings.furnitureSignature)",
                 background: UIColor(settings.pageBackground),
                 onPosition: { chapter, position in recordContinuousPosition(chapter, position: position) },
                 onApproachEdge: { direction in loadScrollNeighbor(direction) },
@@ -1129,6 +1134,9 @@ struct ReaderView: View {
     private func scrollChapterBody(_ content: ScrollReaderChapter) -> some View {
         let chapter = chapters[content.id]
         return VStack(alignment: .leading, spacing: CGFloat(settings.paragraphSpacingPoints)) {
+            if settings.showRunningHeader {
+                ReaderRunningHeader(title: book.name, chapter: chapter.title, foreground: theme.fg)
+            }
             if chapter.isVolume {
                 VolumeTitleView(title: chapter.title, foreground: theme.fg)
                     .padding(.vertical, 36)
@@ -1146,6 +1154,10 @@ struct ReaderView: View {
                     blockView(block, chapter: content.id, blockIndex: blockIndex)
                         .padding(.top, scrollParagraphLeadingGap(in: content.readingBlocks, at: blockIndex))
                 }
+            }
+            if settings.showRunningFooter {
+                ReaderRunningFooter(title: book.name, chapter: chapter.title,
+                    position: "\(content.id + 1)/\(max(chapters.count, 1))", foreground: theme.fg)
             }
         }
         .foregroundStyle(theme.fg)
@@ -1323,7 +1335,8 @@ struct ReaderView: View {
             chapterTitle: chapters.indices.contains(target) && !chapters[target].isVolume ? chapters[target].title : "",
             titleStyle: settings.chapterTitleStyle,
             commentCardScale: settings.commentCardScaleFactor,
-            showCommentEntries: settings.showCommentEntries)
+            showCommentEntries: settings.showCommentEntries,
+            pageFurniture: settings.pageFurniture)
     }
 
     /// 多项设置在同一轮改变时（如日间/夜间整套切换）合并成一次重排。
@@ -1521,7 +1534,9 @@ struct ReaderView: View {
                 volumeTitle: chapter?.isVolume == true ? chapter?.title : nil,
                 showsChapterTitle: chapter?.isVolume != true,
                 titleStyle: settings.chapterTitleStyle,
-                aloudHighlight: activeHighlight, aloudChapter: target).ignoresSafeArea())
+                aloudHighlight: activeHighlight, aloudChapter: target,
+                runningHighlightColor: settings.runningHighlightColor,
+                pageFurniture: settings.pageFurniture, headerTitle: book.name).ignoresSafeArea())
         }
     }
 
@@ -1648,7 +1663,7 @@ struct ReaderView: View {
                                     fullJustify: settings.fullJustify,
                                     onTextTap: { toggleBars() },
                                     selection: textSelectionActions,
-                                    highlightColor: ReaderAloudHighlightStyle.color(forBackground: UIColor(theme.bg)),
+                                    highlightColor: settings.runningHighlightColor ?? ReaderAloudHighlightStyle.color(forBackground: UIColor(theme.bg)),
                                     aloudHighlight: chapter == nil ? nil : activeHighlight,
                                     aloudChapter: chapter,
                                     aloudBlock: blockIndex,

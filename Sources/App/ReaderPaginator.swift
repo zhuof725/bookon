@@ -26,11 +26,13 @@ enum ReaderPaginator {
         var commentCardScale: CGFloat = 1
         /// 书源只给「查看评论」入口时是否渲染。
         var showCommentEntries: Bool = true
-        /// PageContentView 底部页码栏及与正文间的固定距离。
-        var footerHeight: CGFloat = 16
-        var footerGap: CGFloat = 8
         /// Font identity makes a prepared chapter invalid after a font switch.
         var fontIdentity: String = ReaderFontResolver.identity
+        /// 与 PageContentView 共用占位；参与 Equatable 以使邻章分页缓存失效。
+        var pageFurniture: ReaderPageFurniture = .legacy
+
+        var footerHeight: CGFloat { pageFurniture.showFooter ? ReaderPageFurniture.lineHeight : 0 }
+        var footerGap: CGFloat { pageFurniture.footerSpace - footerHeight }
         var blockSpacing: CGFloat {
             ReaderTextLayout.paragraphGap(lineSpacing: lineSpacing, paragraphSpacing: paragraphSpacing)
         }
@@ -57,7 +59,7 @@ enum ReaderPaginator {
 
         var bodyHeight: CGFloat {
             max(pageSize.height - safeInsets.top - safeInsets.bottom
-                - topInset - bottomInset - footerHeight - footerGap, 1)
+                - topInset - bottomInset - pageFurniture.headerSpace - footerHeight - footerGap, 1)
         }
 
         var firstPageBodyHeight: CGFloat {

@@ -164,7 +164,8 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
         }
         let target = page(key, content: model.pages[index])
         // 同 ID 正文、主题更新不重启动画；已跟手提交的预分页邻章不再翻一次。
-        if let old, changed, !adopting, model.chapterDirection != 0, view.bounds.width > 0 {
+        if let old, changed, !adopting, model.style != .instant,
+           model.chapterDirection != 0, view.bounds.width > 0 {
             begin(from: old, to: target, direction: model.chapterDirection > 0 ? 1 : -1, contentUpdate: true)
             animate(committed: true, velocity: 0)
         } else {
@@ -260,24 +261,32 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
     }
 
     private func begin(from: Page, to: Page, direction: Int, contentUpdate: Bool) {
-        view.layoutIfNeeded()
-        from.surface.view.layoutIfNeeded()
-        to.surface.view.layoutIfNeeded()
+        if applied.style != .instant {
+            view.layoutIfNeeded()
+            from.surface.view.layoutIfNeeded()
+            to.surface.view.layoutIfNeeded()
+        }
         let next = Turn(from: from, to: to, direction: direction, model: applied, contentUpdate: contentUpdate)
         turn = next
         phase = .tracking
         progress = 0
+        guard next.model.style != .instant else { return }
         from.surface.view.isHidden = false
         to.surface.view.isHidden = false
-        let underlying = direction > 0 ? to.surface : from.surface
-        underlying.view.transform = .identity
-        underlying.setRounding(0)
-        underlying.view.layer.shadowOpacity = 0
-        view.bringSubviewToFront(underlying.view)
-        view.bringSubviewToFront(dim)
-        view.bringSubviewToFront(next.cover.view)
-        dim.frame = view.bounds
-        dim.isHidden = false
+        if next.model.style == .translation {
+            dim.isHidden = true
+            dim.alpha = 0
+        } else {
+            let underlying = direction > 0 ? to.surface : from.surface
+            underlying.view.transform = .identity
+            underlying.setRounding(0)
+            underlying.view.layer.shadowOpacity = 0
+            view.bringSubviewToFront(underlying.view)
+            view.bringSubviewToFront(dim)
+            view.bringSubviewToFront(next.cover.view)
+            dim.frame = view.bounds
+            dim.isHidden = false
+        }
         // 两个真实页面继续受容器管理，仅逻辑当前页进入辅助功能树。
         exposeOnly(from.surface)
         from.surface.view.isUserInteractionEnabled = false
@@ -286,8 +295,15 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
     }
 
     private func render(_ value: CGFloat) {
-        guard let turn else { return }
+        guard let turn, turn.model.style != .instant else { return }
         progress = min(max(value, 0), 1)
+        if turn.model.style == .translation {
+            // 两页始终相邻，共用同一个跟手位移。
+            let span = CGFloat(turn.direction) * view.bounds.width
+            turn.from.surface.view.transform = CGAffineTransform(translationX: -span * progress, y: 0)
+            turn.to.surface.view.transform = CGAffineTransform(translationX: span * (1 - progress), y: 0)
+            return
+        }
         let offset = turn.direction > 0 ? progress : 1 - progress
         let rounding = min(offset / 0.22, 1)
         turn.cover.view.transform = CGAffineTransform(translationX: -view.bounds.width * offset, y: 0)
@@ -299,6 +315,10 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
 
     private func animate(committed: Bool, velocity: CGFloat) {
         guard let turn else { return }
+        if turn.model.style == .instant {
+            finish(turn, committed: committed)
+            return
+        }
         let end: CGFloat = committed ? 1 : 0
         let distance = abs(end - progress)
         phase = .animation(turn.token)
@@ -370,6 +390,11 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
             guard phase == .idle, let shown else { return }
             dragDirection = (translation.x == 0 ? velocity.x : translation.x) < 0 ? 1 : -1
             phase = .tracking
+            // 无动画只记录方向，松手前不挂载/移动目标页。
+            if applied.style == .instant {
+                progress = 0
+                return
+            }
             if let key = neighbor(dragDirection), let content = content(for: key) {
                 begin(from: shown, to: page(key, content: content), direction: dragDirection, contentUpdate: false)
                 render(-translation.x * CGFloat(dragDirection) / max(view.bounds.width, 1))
@@ -382,17 +407,19 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
             let travel = -translation.x * CGFloat(dragDirection)
             let speed = -velocity.x * CGFloat(dragDirection)
             let width = max(view.bounds.width, 1)
+            // 回拉优先取消；明确的快速轻扫或超过阈值的慢拖才提交。
+            let commit = travel > 10 && speed > -160
+                && (travel / width > 0.33 || speed > 550)
             if turn != nil {
                 render(travel / width)
-                // 回拉优先取消；明确的快速轻扫或超过阈值的慢拖才提交。
-                let commit = travel > 10 && speed > -160
-                    && (travel / width > 0.33 || speed > 550)
                 animate(committed: commit, velocity: velocity.x)
             } else {
                 let direction = dragDirection
                 dragDirection = 0
                 phase = .idle
-                if travel >= max(44, width * 0.18), speed > -100 {
+                if applied.style == .instant, neighbor(direction) != nil {
+                    if commit { go(direction) } else { drain() }
+                } else if travel >= max(44, width * 0.18), speed > -100 {
                     requestEdge(direction)
                 } else { drain() }
             }
@@ -459,7 +486,7 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
             self.phase = .idle
             self.drain()
             guard self.phase == .idle, self.shown?.key == origin, self.neighbor(direction) == nil else { return }
-            // 未预加载的章节保持旧页，交由父层请求；加载后 chapterDirection 驱动相同覆盖动画。
+            // 未预加载的章节保持旧页，交由父层请求；加载后按当前翻页方式完成切换。
             self.applied.onEdge(direction)
         }
     }

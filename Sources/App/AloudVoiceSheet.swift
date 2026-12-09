@@ -14,6 +14,7 @@ struct AloudVoiceSheet: View {
     var onUseSourceTone: (@MainActor (BookSource, SourceTone.Item) async -> Bool)? = nil
     /// 切到系统语音/在线引擎时：停掉正在播的书源音频，改回朗读。
     var onStopSourceAudio: (() -> Void)? = nil
+    var showsReaderSpeed = false
     @ObservedObject private var store = AppStore.shared
     @ObservedObject private var roleVoices = AloudRoleVoiceStore.shared
     @ObservedObject private var purify = AloudPurifyStore.shared
@@ -75,6 +76,16 @@ struct AloudVoiceSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if showsReaderSpeed {
+                    Section("朗读速度") {
+                        Slider(value: Binding(get: { Double(aloud.speed) },
+                                              set: { aloud.speed = Int($0.rounded()) }), in: 0...45, step: 1)
+                            .accessibilityLabel("朗读速度")
+                            .accessibilityIdentifier("reader.settings.speech.speed")
+                        Text(String(format: "当前 %.1f 倍", AloudTTSConfig.rateDisplay(for: aloud.speed)))
+                            .appFont(.footnote).foregroundStyle(palette.secondary)
+                    }
+                }
                 Section {
                     engineRow(title: "系统语音", detail: "本机声部", selected: isSystem,
                               id: "aloud.voice.system") {
@@ -228,7 +239,7 @@ struct AloudVoiceSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background { AppThemeCanvas().ignoresSafeArea() }
-            .navigationTitle("音色")
+            .navigationTitle(showsReaderSpeed ? "朗读设置" : "音色")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

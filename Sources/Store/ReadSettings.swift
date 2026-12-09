@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 阅读外观的两种模式：日间、夜间。各自保存一整套排版与背景。
 enum ReaderDayNightMode: Int, CaseIterable, Identifiable {
@@ -9,7 +10,10 @@ enum ReaderDayNightMode: Int, CaseIterable, Identifiable {
     var title: String { self == .day ? "日间" : "夜间" }
     var symbol: String { self == .day ? "sun.max.fill" : "moon.fill" }
     /// 该模式可选的背景主题（索引对应 ReadSettings.themes）。
-    var themeIndices: [Int] { self == .day ? [0, 1, 2] : [3, 4] }
+    var quickThemeIndices: [Int] { self == .day ? [5, 1, 0, 6, 7, 11] : [3, 8, 9, 4, 10] }
+    // 旧版「护眼」仍保留在显示设置，且不改它在旧安装中的索引。
+    var themeIndices: [Int] { self == .day ? [0, 1, 2, 5, 6, 7, 11] : quickThemeIndices }
+    var defaultTheme: Int { self == .day ? 0 : 3 }
 }
 
 /// 一套可独立保存的阅读排版。日间与夜间各存一份，切换时整体生效。
@@ -24,6 +28,10 @@ struct ReaderModeLayout: Codable, Equatable {
     var rightMargin: Double
     var topMargin: Double
     var bottomMargin: Double
+    // Optional for layouts persisted by older builds.
+    var backgroundMode: Int? = nil
+    var backgroundHex: String? = nil
+    var imageID: String? = nil
 }
 
 final class ReadSettings: ObservableObject {
@@ -47,6 +55,10 @@ final class ReadSettings: ObservableObject {
     private static let modeMigrationKey = "reader.mode.migrated.v1"
     @AppStorage("pageMode") var pageMode: Int = 0
     @AppStorage("pageTurnStyle") var pageTurnStyle: Int = 0
+    @AppStorage("reader.followSystemAppearance.v1") private(set) var followsSystemAppearance = true
+    @AppStorage("reader.runningHeader.v1") var showRunningHeader = false
+    @AppStorage("reader.runningFooter.v1") var showRunningFooter = true
+    @AppStorage("reader.aloud.highlight.v1") var highlightStyle = "automatic"
     /// 章节标题的 CSS 样式（空串 = 默认外观）。
     @AppStorage("readerChapterTitleCSS") var chapterTitleCSS: String = ""
     /// 章节标题简单设置：字号（0 = 跟随正文）、字重、位置，以及是否叠加高级 CSS。
@@ -86,11 +98,16 @@ final class ReadSettings: ObservableObject {
             }
         }
         // 旧版淡入淡出值 2 回退到原生滑动，保留字号、主题与阅读进度。
-        if pageTurnStyle != 0 && pageTurnStyle != 1 { pageTurnStyle = 0 }
+        if PageTurnStyle(rawValue: pageTurnStyle) == nil { pageTurnStyle = PageTurnStyle.slide.rawValue }
         // 图片背景默认卷页（只迁移一次，之后用户改回滑动不会被覆盖）。
         if backgroundMode == 2, !imageCurlDefaultApplied {
             pageTurnStyle = 1
             imageCurlDefaultApplied = true
+        }
+        // 已有手动阅读外观的安装不自动切换；全新安装跟随系统。
+        if defaults.object(forKey: "reader.followSystemAppearance.v1") == nil {
+            followsSystemAppearance = defaults.object(forKey: Self.modeMigrationKey) == nil
+                && defaults.object(forKey: "theme") == nil
         }
         migrateReadingModeIfNeeded()
     }
@@ -102,11 +119,97 @@ final class ReadSettings: ObservableObject {
     /// 切换日间/夜间：先保存当前模式的一整套设置，再恢复目标模式的设置。
     /// 主动通知观察者：@AppStorage 写在 ObservableObject 里不会自动发 objectWillChange。
     func setMode(_ newValue: Int) {
+        guard let target = ReaderDayNightMode(rawValue: newValue) else { return }
+        guard target.rawValue != mode else { return }
+        if followsSystemAppearance {
+            objectWillChange.send()
+            followsSystemAppearance = false
+        }
+        objectWillChange.send()
+        saveCurrentLayout(for: dayNightMode)
+        mode = target.rawValue
+        apply(storedLayout(for: target) ?? defaultLayout(for: target), for: target)
+    }
+
+    /// 面板里的普通设置立即通知正文渲染；不创建第二套临时配置。
+    func liveBinding<Value: Equatable>(_ key: ReferenceWritableKeyPath<ReadSettings, Value>) -> Binding<Value> {
+        Binding(get: { self[keyPath: key] }, set: { value in
+            guard self[keyPath: key] != value else { return }
+            self.objectWillChange.send()
+            self[keyPath: key] = value
+        })
+    }
+
+    func syncSystemAppearance(_ system: ReaderDayNightMode) {
+        guard followsSystemAppearance else { return }
+        applyMode(system.rawValue)
+    }
+
+    func setFollowsSystemAppearance(_ value: Bool, system: ReaderDayNightMode) {
+        guard followsSystemAppearance != value else { return }
+        objectWillChange.send()
+        followsSystemAppearance = value
+        if value { applyMode(system.rawValue) }
+    }
+
+    private func applyMode(_ newValue: Int) {
         guard let target = ReaderDayNightMode(rawValue: newValue), target.rawValue != mode else { return }
         objectWillChange.send()
         saveCurrentLayout(for: dayNightMode)
         mode = target.rawValue
         apply(storedLayout(for: target) ?? defaultLayout(for: target), for: target)
+    }
+
+    func selectedTheme(for target: ReaderDayNightMode) -> Int? {
+        let stored: ReaderModeLayout
+        if target == dayNightMode {
+            stored = currentLayout()
+        } else {
+            stored = storedLayout(for: target) ?? defaultLayout(for: target)
+        }
+        return (stored.backgroundMode ?? 0) == 0 ? stored.theme : nil
+    }
+
+    /// 跟随系统时仍可预设另一套色板，但不强行切换当前系统模式。
+    func selectQuickTheme(_ index: Int, for target: ReaderDayNightMode) {
+        guard target.themeIndices.contains(index) else { return }
+        if !followsSystemAppearance && target != dayNightMode {
+            setMode(target.rawValue)
+        }
+        if target == dayNightMode || !followsSystemAppearance {
+            selectTheme(index)
+            return
+        }
+        var layout = storedLayout(for: target) ?? defaultLayout(for: target)
+        guard layout.theme != index || (layout.backgroundMode ?? 0) != 0 else { return }
+        objectWillChange.send()
+        layout.theme = index
+        layout.backgroundMode = 0
+        saveLayout(layout, for: target)
+    }
+
+    /// nil 代表上下滚动，不丢掉此前使用的横向翻页方式。
+    func setTurnStyle(_ style: PageTurnStyle?) {
+        let newMode = style == nil ? 0 : 1
+        let newStyle = style?.rawValue ?? pageTurnStyle
+        guard pageMode != newMode || pageTurnStyle != newStyle else { return }
+        objectWillChange.send()
+        pageTurnStyle = newStyle
+        pageMode = newMode
+    }
+
+    func adjustFont(_ points: Double) {
+        liveBinding(\.fontSize).wrappedValue = min(36, max(12, fontSize + points))
+    }
+
+    var pageFurniture: ReaderPageFurniture {
+        ReaderPageFurniture(showHeader: showRunningHeader, showFooter: showRunningFooter)
+    }
+
+    var furnitureSignature: String { "\(showRunningHeader)|\(showRunningFooter)" }
+
+    var runningHighlightColor: UIColor? {
+        (ReaderHighlightPreset(rawValue: highlightStyle) ?? .automatic).color
     }
 
     /// 切换背景模式；图片模式默认卷页，用户之后仍可在阅读方式里改回滑动。
@@ -169,6 +272,7 @@ final class ReadSettings: ObservableObject {
             chapterTitleSignature,
             "\(commentCardSize)",
             "\(showCommentEntries)",
+            furnitureSignature,
             paperSignature
         ].joined(separator: "|")
     }
@@ -196,11 +300,14 @@ final class ReadSettings: ObservableObject {
         ReaderModeLayout(theme: theme, fontSize: fontSize, lineSpacing: lineSpacing,
                          paragraphSpacing: paragraphSpacing, fullJustify: fullJustify,
                          bottomJustify: bottomJustify, leftMargin: leftMargin, rightMargin: rightMargin,
-                         topMargin: topMargin, bottomMargin: bottomMargin)
+                         topMargin: topMargin, bottomMargin: bottomMargin,
+                         backgroundMode: backgroundMode, backgroundHex: customBackgroundHex, imageID: backgroundImageID)
     }
 
-    private func saveCurrentLayout(for mode: ReaderDayNightMode) {
-        guard let data = try? JSONEncoder().encode(currentLayout()) else { return }
+    private func saveCurrentLayout(for mode: ReaderDayNightMode) { saveLayout(currentLayout(), for: mode) }
+
+    private func saveLayout(_ layout: ReaderModeLayout, for mode: ReaderDayNightMode) {
+        guard let data = try? JSONEncoder().encode(layout) else { return }
         UserDefaults.standard.set(data, forKey: mode == .day ? Self.dayLayoutKey : Self.nightLayoutKey)
     }
 
@@ -212,13 +319,18 @@ final class ReadSettings: ObservableObject {
 
     private func defaultLayout(for mode: ReaderDayNightMode) -> ReaderModeLayout {
         var layout = currentLayout()
-        layout.theme = mode == .day ? 0 : 3
+        layout.theme = mode.defaultTheme
+        layout.backgroundMode = 0
+        layout.backgroundHex = nil
+        layout.imageID = nil
         return layout
     }
 
     private func apply(_ layout: ReaderModeLayout, for mode: ReaderDayNightMode) {
-        let allowed = mode.themeIndices
-        theme = allowed.contains(layout.theme) ? layout.theme : (allowed.first ?? 0)
+        theme = mode.themeIndices.contains(layout.theme) ? layout.theme : mode.defaultTheme
+        backgroundMode = layout.backgroundMode ?? 0
+        customBackgroundHex = layout.backgroundHex ?? (mode == .day ? "F5EFE0" : "202022")
+        backgroundImageID = layout.imageID ?? ""
         fontSize = min(36, max(12, layout.fontSize))
         lineSpacing = min(20, max(0, layout.lineSpacing))
         paragraphSpacing = min(20, max(0, layout.paragraphSpacing))
@@ -234,19 +346,14 @@ final class ReadSettings: ObservableObject {
     private func migrateReadingModeIfNeeded() {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: Self.modeMigrationKey) == nil else { return }
-        let dark = theme >= 3
-        let active: ReaderDayNightMode = dark ? .night : .day
+        let active: ReaderDayNightMode = ReaderDayNightMode.night.themeIndices.contains(theme) ? .night : .day
+        let inactive: ReaderDayNightMode = active == .day ? .night : .day
         var activeLayout = currentLayout()
-        activeLayout.theme = dark ? max(0, min(theme, 4)) : max(0, min(theme, 2))
-        var otherLayout = activeLayout
-        otherLayout.theme = active == .day ? 3 : 0
-        if let data = try? JSONEncoder().encode(activeLayout) {
-            defaults.set(data, forKey: active == .day ? Self.dayLayoutKey : Self.nightLayoutKey)
-        }
-        if let data = try? JSONEncoder().encode(otherLayout) {
-            defaults.set(data, forKey: active == .day ? Self.nightLayoutKey : Self.dayLayoutKey)
-        }
-        defaults.set(active.rawValue, forKey: Self.modeStorageKey)
+        activeLayout.theme = active.themeIndices.contains(theme) ? theme : active.defaultTheme
+        saveLayout(activeLayout, for: active)
+        saveLayout(defaultLayout(for: inactive), for: inactive)
+        mode = active.rawValue
+        theme = activeLayout.theme
         defaults.set(true, forKey: Self.modeMigrationKey)
     }
 
@@ -303,6 +410,38 @@ final class ReadSettings: ObservableObject {
         (Color.white, Color.black, "白色"),
         (Color(red: 0.80, green: 0.91, blue: 0.81), Color(red: 0.15, green: 0.25, blue: 0.15), "护眼"),
         (Color(red: 0.11, green: 0.11, blue: 0.12), Color(red: 0.65, green: 0.65, blue: 0.65), "夜间"),
-        (Color.black, Color(red: 0.74, green: 0.74, blue: 0.78), "纯黑")
+        (Color.black, Color(red: 0.74, green: 0.74, blue: 0.78), "纯黑"),
+        (Color(red: 0.10, green: 0.10, blue: 0.11), Color(red: 0.88, green: 0.88, blue: 0.88), "玄墨"),
+        (Color(red: 0.97, green: 0.96, blue: 0.92), Color(red: 0.22, green: 0.21, blue: 0.17), "象牙"),
+        (Color(red: 0.92, green: 0.91, blue: 0.89), Color(red: 0.22, green: 0.15, blue: 0.08), "雾灰"),
+        (Color(red: 0.08, green: 0.09, blue: 0.17), Color(red: 0.73, green: 0.79, blue: 0.91), "深蓝"),
+        (Color(red: 0.08, green: 0.15, blue: 0.09), Color(red: 0.73, green: 0.85, blue: 0.72), "夜绿"),
+        (Color(red: 0.14, green: 0.13, blue: 0.14), Color(red: 0.81, green: 0.79, blue: 0.81), "暗灰"),
+        (Color(red: 0.985, green: 0.981, blue: 0.97), Color(red: 0.12, green: 0.12, blue: 0.13), "纸白")
     ]
+}
+
+/// nil 保留按纸色计算的原有高亮，clear 则仅关闭绘制、不停止朗读。
+enum ReaderHighlightPreset: String, CaseIterable, Identifiable {
+    case automatic, blue, green, yellow, off
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .automatic: return "自动（根据纸色）"
+        case .blue: return "浅蓝"
+        case .green: return "浅绿"
+        case .yellow: return "金黄"
+        case .off: return "关闭高亮"
+        }
+    }
+    var color: UIColor? {
+        switch self {
+        case .automatic: return nil
+        case .blue: return UIColor(red: 0.30, green: 0.62, blue: 1, alpha: 0.34)
+        case .green: return UIColor(red: 0.30, green: 0.75, blue: 0.48, alpha: 0.32)
+        case .yellow: return UIColor(red: 0.97, green: 0.73, blue: 0.25, alpha: 0.34)
+        case .off: return .clear
+        }
+    }
 }

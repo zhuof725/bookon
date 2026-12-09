@@ -136,7 +136,7 @@ jobs:
             natural) ARGS=(-only-testing:ReaderInteractionTests/ReaderPageFlowTests -only-testing:ReaderInteractionTests/PunctuationFlowTests -only-testing:ReaderInteractionTests/LayoutAuditTests -only-testing:ReaderInteractionTests/TypographyTests/testNativeGlyphsFixedBaselinesAndActualLinePagination -only-testing:ReaderInteractionTests/InteractionTests -only-testing:ReaderInteractionTests/ContinuousScrollTests) ;;
             audit) ARGS=(-only-testing:ReaderInteractionTests/LayoutAuditTests -only-testing:ReaderInteractionTests/TypographyTests/testNativeGlyphsFixedBaselinesAndActualLinePagination -only-testing:ReaderInteractionTests/InteractionTests) ;;
             typography) ARGS=(-only-testing:ReaderInteractionTests/TypographyTests/testNativeGlyphsFixedBaselinesAndActualLinePagination -only-testing:ReaderInteractionTests/InteractionTests) ;;
-            day-night) ARGS=(-only-testing:ReaderInteractionTests/DayNightTests) ;;
+            day-night) ARGS=(-only-testing:ReaderInteractionTests/DayNightTests -only-testing:ReaderInteractionTests/ReaderSettingsPanelTests -only-testing:ReaderInteractionTests/CoverTurnTests) ;;
             native) ARGS=(-only-testing:ReaderInteractionTests/NativeReaderTests) ;;
             theme) ARGS=(-only-testing:ReaderInteractionTests/ThemeTests) ;;
             theme-customization-focused) ARGS=(-only-testing:ReaderInteractionTests/ThemeCustomizationTests -only-testing:ReaderInteractionTests/CustomThemeTests/testDark320ProductionShelfAndDetailScreens -only-testing:ReaderInteractionTests/CustomThemeTests/testHexValidationCancelCardsAndIndependentDarkPersistence -only-testing:ReaderInteractionTests/CoverPersistenceTests) ;;

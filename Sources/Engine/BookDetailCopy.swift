@@ -39,39 +39,38 @@ enum BookDetailCopy {
             .components(separatedBy: .whitespacesAndNewlines).joined()
     }
 
-    private static func subjects(_ value: String?) -> Set<String> {
-        let ignored = ["连载", "连载中", "更新中", "完结", "已完结", "全本", "全卷", "免费", "付费", "小说", "轻小说", "漫画", "有声书", "音频", "文本", "本地", "VIP"].map(normalize)
-        return Set(tags(value).map(normalize).filter {
-            !ignored.contains($0) && !$0.unicodeScalars.contains(where: { CharacterSet.decimalDigits.contains($0) })
-        })
-    }
-
     struct Works: Equatable {
         var byAuthor: [Book] = []
         var similar: [Book] = []
     }
 
-    static func works(for current: Book, candidates: [Book], authorResults: [Book] = []) -> Works {
+    /// 同类只取当前书实际所在的分类书单；书架和作者搜索只参与同作者匹配。
+    static func works(for current: Book, categoryBooks: [Book], shelfBooks: [Book], authorResults: [Book] = []) -> Works {
+        let category = categoryBooks.contains(where: { $0.id == current.id && $0.origin == current.origin })
+            ? categoryBooks : []
         func identity(_ book: Book) -> String { normalize(book.name) + "\u{1f}" + (authorKey(book.author) ?? "") }
-        let author = authorKey(current.author)
-        let currentTags = subjects(current.kind)
-        var usedIDs: Set<String> = [current.id]
+        var usedIDs: Set<String> = [text(current.id) ?? current.id]
         var usedTitles: Set<String> = [identity(current)]
-        var result = Works()
-        for (index, candidate) in (candidates + authorResults).enumerated() {
-            guard let URLKey = text(candidate.id), text(candidate.name) != nil,
-                  !usedIDs.contains(URLKey), !usedTitles.contains(identity(candidate)) else { continue }
-            if let author, authorKey(candidate.author) == author {
-                guard result.byAuthor.count < 6 else { continue }
-                result.byAuthor.append(candidate)
-            } else if index < candidates.count && result.similar.count < 12,
-                      !currentTags.isDisjoint(with: subjects(candidate.kind)) {
-                result.similar.append(candidate)
-            } else { continue }
-            usedIDs.insert(URLKey)
-            usedTitles.insert(identity(candidate))
-            if result.byAuthor.count == 6 && result.similar.count == 12 { break }
+
+        func take(_ candidates: [Book], limit: Int, matching matches: (Book) -> Bool = { _ in true }) -> [Book] {
+            var works: [Book] = []
+            for candidate in candidates {
+                guard let id = text(candidate.id), text(candidate.name) != nil, !usedIDs.contains(id),
+                      matches(candidate), usedTitles.insert(identity(candidate)).inserted else { continue }
+                usedIDs.insert(id)
+                works.append(candidate)
+                if works.count == limit { break }
+            }
+            return works
         }
-        return result
+
+        // 同作者先占位，让同一本书不会在两个栏重复；各栏保留输入顺序。
+        let byAuthor: [Book]
+        if let author = authorKey(current.author) {
+            byAuthor = take(category + shelfBooks + authorResults, limit: 6) { authorKey($0.author) == author }
+        } else {
+            byAuthor = []
+        }
+        return Works(byAuthor: byAuthor, similar: take(category, limit: 12))
     }
 }

@@ -297,7 +297,7 @@ struct DiscoverSourceView: View {
                         } else {
                             ForEach(books) { book in
                                 NavigationLink {
-                                    BookDetailView(book: book)
+                                    BookDetailView(book: book, categoryBooks: books)
                                 } label: {
                                     DiscoverBookListRow(book: book)
                                 }

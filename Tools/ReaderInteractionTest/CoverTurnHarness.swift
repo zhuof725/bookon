@@ -25,20 +25,37 @@ struct CoverTurnHarnessView: View {
     private func neighbor(_ id: Int) -> PageTurnChapter? {
         (0..<3).contains(id) ? PageTurnChapter(contentID: "\(id)", pages: pages(id)) : nil
     }
+    @State private var chapterDirection = 0
+    @State private var completions = 0
+    private var style: PageTurnStyle {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--cover-translation") { return .translation }
+        if args.contains("--cover-instant") { return .instant }
+        return .slide
+    }
     var body: some View {
         VStack(spacing: 0) {
-            PageTurnView(pages: pages(chapter), current: $page, style: .slide, background: UIColor(background),
+            PageTurnView(pages: pages(chapter), current: $page, style: style, background: UIColor(background),
                 onEdge: { _ in edges += 1 }, onTapCenter: { bars += 1 }, contentID: "\(chapter)",
+                chapterDirection: chapterDirection,
+                onContentTransitionCompleted: { completions += 1; chapterDirection = 0 },
                 previousChapter: neighbor(chapter - 1), nextChapter: neighbor(chapter + 1),
                 onChapterTransition: { direction, target in chapter += direction; page = target; commits += 1 })
             VStack {
                 Text("chapter=\(chapter);page=\(page);commits=\(commits);edges=\(edges);revision=\(revision);bars=\(bars)")
                     .font(.system(size: 9)).accessibilityIdentifier("cover-state")
                 HStack {
-                    Button("观察") { observer.arm() }.accessibilityIdentifier("cover-arm")
+                    Button("观察") { report = "{}"; observer.arm() }.accessibilityIdentifier("cover-arm")
                     Button("检查") { report = observer.snapshot() }.accessibilityIdentifier("cover-inspect")
                     Button("主题") { dark.toggle() }.accessibilityIdentifier("cover-theme")
                     Button("刷新") { revision += 1 }.accessibilityIdentifier("cover-refresh")
+                    if style == .instant {
+                        Button("载入") { chapterDirection = 1; chapter = 2; page = 0 }
+                            .accessibilityIdentifier("cover-external")
+                    }
+                }
+                if style == .instant {
+                    Text("\(completions)").font(.system(size: 9)).accessibilityIdentifier("cover-completions")
                 }
                 Text("测量").font(.system(size: 7)).accessibilityLabel(report).accessibilityIdentifier("cover-metrics")
             }.frame(height: 85)

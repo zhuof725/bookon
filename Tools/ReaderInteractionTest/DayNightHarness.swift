@@ -9,7 +9,7 @@ struct DayNightHarnessView: View {
         let defaults = UserDefaults.standard
         if ProcessInfo.processInfo.arguments.contains("--reset-day-night") {
             for key in ["reader.mode.v1", "reader.mode.day.layout.v1", "reader.mode.night.layout.v1",
-                        "reader.mode.migrated.v1", "fontSize", "readerLineHeightTenths",
+                        "reader.mode.migrated.v1", "reader.followSystemAppearance.v1", "fontSize", "readerLineHeightTenths",
                         "readerParagraphHeightTenths", "readerFullJustify", "readerBottomJustify",
                         "leftMargin", "rightMargin", "topMargin", "bottomMargin", "theme"] {
                 defaults.removeObject(forKey: key)
@@ -72,5 +72,102 @@ struct DayNightHarnessView: View {
             .navigationBarTitleDisplayMode(.inline)
         }
         .preferredColorScheme(.light)
+    }
+}
+
+/// Hosts the production panel and forms without loading a book or any services.
+struct ReaderSettingsHarnessView: View {
+    private static let arguments = ProcessInfo.processInfo.arguments
+    private static let cleanOnly = arguments.contains("--cleanup-reader-settings")
+    private static let resetDefaults: Void = {
+        guard cleanOnly || arguments.contains("--reset-reader-settings") else { return }
+        // These belong to the ReaderHarness app only. Include migration inputs
+        // so a previous fixture cannot seed the panel with stale layout values.
+        let keys = [
+            ReadSettings.modeStorageKey, ReadSettings.dayLayoutKey, ReadSettings.nightLayoutKey,
+            "reader.mode.migrated.v1", "reader.followSystemAppearance.v1", "fontSize", "theme",
+            "lineSpacing", "paragraphSpacing", "readerLineHeightTenths", "readerParagraphHeightTenths",
+            "readerFullJustify", "readerBottomJustify", "leftMargin", "rightMargin", "topMargin", "bottomMargin",
+            "readerBackgroundMode", "readerCustomBackgroundHex", "readerBackgroundImageID", "reader.imageCurlDefault.v1",
+            "pageMode", "pageTurnStyle", "reader.runningHeader.v1", "reader.runningFooter.v1", "reader.aloud.highlight.v1"
+        ]
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+        if !cleanOnly { UserDefaults.standard.set(false, forKey: "reader.followSystemAppearance.v1") }
+    }()
+
+    init() { _ = Self.resetDefaults }
+
+    var body: some View {
+        if Self.cleanOnly {
+            // Don't construct ReadSettings here: its init can recreate migrated defaults.
+            Text("测试设置已清理").accessibilityIdentifier("reader-settings-fixture.cleaned")
+        } else {
+            PanelHost(narrow: Self.arguments.contains("--reader-settings-narrow"),
+                      startsDark: Self.arguments.contains("--reader-settings-system-dark"))
+        }
+    }
+
+    private struct PanelHost: View {
+        private struct FormRoute: Identifiable {
+            let destination: ReaderSettingsDestination
+            var id: String { destination.rawValue }
+        }
+
+        let narrow: Bool
+        @StateObject private var settings = ReadSettings()
+        @State private var systemMode: ReaderDayNightMode
+        @State private var form: FormRoute?
+
+        init(narrow: Bool, startsDark: Bool) {
+            self.narrow = narrow
+            _systemMode = State(initialValue: startsDark ? .night : .day)
+        }
+
+        var body: some View {
+            VStack(spacing: 8) {
+                Button("切换模拟系统外观") { systemMode = systemMode == .day ? .night : .day }
+                    .accessibilityIdentifier("reader-settings-fixture.system")
+                Text("阅读预览")
+                    .font(.system(size: CGFloat(settings.fontSize)))
+                    .foregroundStyle(settings.currentPaper.fg)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(settings.pageBackground)
+                    .accessibilityLabel(Text(verbatim: stateText))
+                    .accessibilityIdentifier("reader-settings-fixture.state")
+                GeometryReader { proxy in
+                    ReaderSettingsPanel(settings: settings, onOpen: open)
+                        .frame(width: narrow ? min(320, proxy.size.width) : proxy.size.width)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+            }
+            .sheet(item: $form) { route in
+                NavigationStack {
+                    ReaderSettingsForm(settings: settings, destination: route.destination)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("完成") { form = nil }
+                                    .accessibilityIdentifier("reader-settings-fixture.done")
+                            }
+                        }
+                }
+            }
+            .environment(\.colorScheme, systemMode == .day ? .light : .dark)
+            .onChange(of: systemMode, initial: true) { _, mode in settings.syncSystemAppearance(mode) }
+        }
+
+        private func open(_ destination: ReaderSettingsDestination) {
+            switch destination {
+            case .display, .spacing, .highlight, .furniture, .more:
+                form = FormRoute(destination: destination)
+            case .speech, .bubbles, .title, .fonts:
+                break // These destinations have separate fixtures/services.
+            }
+        }
+
+        private var stateText: String {
+            ["mode=\(settings.mode)", "theme=\(settings.theme)", "font=\(settings.fontSize)",
+             "follow=\(settings.followsSystemAppearance)", "page=\(settings.pageMode)", "turn=\(settings.pageTurnStyle)",
+             "header=\(settings.showRunningHeader)", "footer=\(settings.showRunningFooter)"].joined(separator: " ")
+        }
     }
 }

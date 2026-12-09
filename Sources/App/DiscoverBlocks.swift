@@ -224,6 +224,7 @@ struct DiscoverSectionBlock: View {
     }
 
     @ViewBuilder private var content: some View {
+        let books = self.books
         if isFailed {
             HStack(spacing: 10) {
                 Text("加载失败").appFont(.footnote).foregroundStyle(palette.secondary)
@@ -242,7 +243,7 @@ struct DiscoverSectionBlock: View {
             VStack(spacing: 12) {
                 ForEach(Array(books.prefix(itemCount).enumerated()), id: \.element.id) { pair in
                     NavigationLink {
-                        BookDetailView(book: pair.element)
+                        BookDetailView(book: pair.element, categoryBooks: books)
                     } label: {
                         DiscoverRankRow(rank: pair.offset + 1, book: pair.element)
                     }
@@ -255,7 +256,7 @@ struct DiscoverSectionBlock: View {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(books.prefix(itemCount)) { book in
                         NavigationLink {
-                            BookDetailView(book: book)
+                            BookDetailView(book: book, categoryBooks: books)
                         } label: {
                             DiscoverCoverCard(book: book)
                                 .frame(width: 108)

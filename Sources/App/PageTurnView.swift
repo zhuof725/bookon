@@ -1,17 +1,32 @@
 import SwiftUI
 import UIKit
 
-/// 翻页动画类型（设置里选择）。
+/// 横向翻页方式（设置里选择）。
 enum PageTurnStyle: Int, CaseIterable {
-    case slide = 0   // UIPageViewController.TransitionStyle.scroll
-    case curl = 1    // UIPageViewController.TransitionStyle.pageCurl
+    case curl = 1    // UIKit 仿真卷页
+    case slide = 0   // 覆盖滑动
+    // 2 是旧版淡入淡出，保留为空以便迁移回 .slide。
+    case translation = 3
+    case instant = 4
 
     var title: String {
         switch self {
+        case .curl: return "仿真"
         case .slide: return "滑动"
-        case .curl: return "卷页"
+        case .translation: return "平移"
+        case .instant: return "无动画"
         }
     }
+}
+
+/// 分页器与页面渲染共用的页眉、页脚占位；不包含正文内的章节标题。
+struct ReaderPageFurniture: Equatable {
+    var showHeader: Bool = false
+    var showFooter: Bool = true
+    static let legacy = Self()
+    static let lineHeight: CGFloat = 16
+    var headerSpace: CGFloat { showHeader ? Self.lineHeight + 6 : 0 }
+    var footerSpace: CGFloat { showFooter ? Self.lineHeight + 8 : 0 }
 }
 
 /// 一页内容。放进 UIHostingController，由 UIPageViewController 负责翻页。
@@ -45,6 +60,9 @@ struct PageContentView: View {
     var titleStyle: ChapterTitleStyle = .empty
     var aloudHighlight: AloudHighlightModel? = nil
     var aloudChapter: Int? = nil
+    var runningHighlightColor: UIColor? = nil
+    var pageFurniture: ReaderPageFurniture = .legacy
+    var headerTitle: String? = nil
 
     private var effectiveLineSpacing: CGFloat {
         CGFloat(lineSpacing) + CGFloat(page.justifiedGap ?? 0)
@@ -77,14 +95,45 @@ struct PageContentView: View {
 
     private func bodyRegionHeight(in size: CGSize) -> CGFloat {
         let textWidth = max(size.width - CGFloat(leftMargin + rightMargin), 1)
-        let header: CGFloat = showsChapterTitle && pageNumber == 1 && !title.isEmpty
+        let chapterTitleSpace: CGFloat = showsChapterTitle && pageNumber == 1 && !title.isEmpty
             ? ChapterTitleLayout.height(title: title, fontSize: CGFloat(fontSize), width: textWidth,
                                         style: titleStyle)
                 + ChapterTitleLayout.bottomSpacing(fontSize: CGFloat(fontSize), style: titleStyle)
                 + CGFloat(paragraphSpacing)
             : 0
         return max(size.height - safeInsets.top - safeInsets.bottom
-            - CGFloat(topMargin + bottomMargin) - 24 - header, 0)
+            - CGFloat(topMargin + bottomMargin) - pageFurniture.headerSpace
+            - pageFurniture.footerSpace - chapterTitleSpace, 0)
+    }
+
+    private var runningHeader: some View {
+        Text(headerTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title)
+            .lineLimit(1)
+            .accessibilityIdentifier("reader-header-title")
+            .appFont(.system(size: 11))
+            .foregroundStyle(fg.opacity(0.45))
+            .frame(maxWidth: .infinity, minHeight: ReaderPageFurniture.lineHeight,
+                   maxHeight: ReaderPageFurniture.lineHeight, alignment: .leading)
+            .padding(.leading, CGFloat(leftMargin))
+            .padding(.trailing, CGFloat(rightMargin))
+            .padding(.top, safeInsets.top + CGFloat(topMargin))
+            .allowsHitTesting(false)
+    }
+
+    private var runningFooter: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).lineLimit(1).accessibilityIdentifier("reader-footer-title")
+            Spacer()
+            Text("\(pageNumber)/\(pageCount)").monospacedDigit().accessibilityIdentifier("reader-footer-page")
+        }
+        .appFont(.system(size: 11))
+        .foregroundStyle(fg.opacity(0.45))
+        .frame(maxWidth: .infinity, minHeight: ReaderPageFurniture.lineHeight,
+               maxHeight: ReaderPageFurniture.lineHeight, alignment: .bottom)
+        .padding(.leading, CGFloat(leftMargin))
+        .padding(.trailing, CGFloat(rightMargin))
+        .padding(.bottom, safeInsets.bottom + CGFloat(bottomMargin))
+        .allowsHitTesting(false)
     }
 
     var body: some View {
@@ -130,7 +179,7 @@ struct PageContentView: View {
                                                 paragraphEnd: page.blockLineCounts.count == page.blocks.count
                                                     ? page.paragraphEndIndices.contains(blockIndex) : true,
                                                 selection: selection,
-                                                highlightColor: ReaderAloudHighlightStyle.color(forBackground: UIColor(bg)),
+                                                highlightColor: runningHighlightColor ?? ReaderAloudHighlightStyle.color(forBackground: UIColor(bg)),
                                                 aloudHighlight: aloudHighlight,
                                                 aloudChapter: aloudChapter,
                                                 aloudPage: pageNumber - 1,
@@ -189,23 +238,15 @@ struct PageContentView: View {
             .foregroundStyle(fg)
             .padding(.leading, CGFloat(leftMargin))
             .padding(.trailing, CGFloat(rightMargin))
-            .padding(.top, safeInsets.top + CGFloat(topMargin))
-            .padding(.bottom, safeInsets.bottom + CGFloat(bottomMargin) + 24)
+            .padding(.top, safeInsets.top + CGFloat(topMargin) + pageFurniture.headerSpace)
+            .padding(.bottom, safeInsets.bottom + CGFloat(bottomMargin) + pageFurniture.footerSpace)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            .overlay(alignment: .top) {
+                if pageFurniture.showHeader { runningHeader }
+            }
             .overlay(alignment: .bottom) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(title).lineLimit(1).accessibilityIdentifier("reader-footer-title")
-                    Spacer()
-                    Text("\(pageNumber)/\(pageCount)").monospacedDigit().accessibilityIdentifier("reader-footer-page")
-                }
-                .appFont(.system(size: 11))
-                .foregroundStyle(fg.opacity(0.45))
-                .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16, alignment: .bottom)
-                .padding(.leading, CGFloat(leftMargin))
-                .padding(.trailing, CGFloat(rightMargin))
-                .padding(.bottom, safeInsets.bottom + CGFloat(bottomMargin))
-                .allowsHitTesting(false)
+                if pageFurniture.showFooter { runningFooter }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -238,7 +279,7 @@ struct PageTurnView: View {
 
     @ViewBuilder var body: some View {
         switch style {
-        case .slide: ReaderCoverPageTurnView(model: self)
+        case .slide, .translation, .instant: ReaderCoverPageTurnView(model: self)
         case .curl: NativePageTurnView(model: self, transitionStyle: .pageCurl)
         }
     }

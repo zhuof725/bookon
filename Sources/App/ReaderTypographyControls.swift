@@ -161,39 +161,47 @@ struct ReaderAppearanceControls: View {
 
 /// 字号、边距使用 pt；行高和段后间距使用字高倍率，每步 0.1。
 struct ReaderTypographyControls: View {
+    enum Scope { case all, spacing, comments }
     @ObservedObject var settings: ReadSettings
+    var scope: Scope = .all
 
     var body: some View {
-        Section {
-            ReaderLayoutControl(title: "字号", identifier: "font", value: $settings.fontSize, range: 12...36)
-            ReaderLayoutControl(title: "行高倍率", identifier: "line", value: $settings.lineSpacing, range: 0...20, usesHeightMultiplier: true)
-            ReaderLayoutControl(title: "段后倍率", identifier: "paragraph", value: $settings.paragraphSpacing, range: 0...20, usesHeightMultiplier: true)
-        } header: { Text("文字排版") } footer: {
-            Text("字号单位 pt；行高与段后按字高倍率计算，每步 0.1。")
-        }
-        Section {
-            Toggle("两端对齐", isOn: $settings.fullJustify)
-                .accessibilityIdentifier("layout-full-justify")
-            Toggle("底部对齐", isOn: $settings.bottomJustify)
-                .accessibilityIdentifier("layout-bottom-justify")
-            ReaderLayoutControl(title: "左边距", identifier: "left", value: $settings.leftMargin, range: 0...60)
-            ReaderLayoutControl(title: "右边距", identifier: "right", value: $settings.rightMargin, range: 0...60)
-            ReaderLayoutControl(title: "上边距", identifier: "top", value: $settings.topMargin, range: 0...80)
-            ReaderLayoutControl(title: "下边距", identifier: "bottom", value: $settings.bottomMargin, range: 0...80)
-        } header: { Text("边距与对齐") } footer: {
-            Text("边距单位 pt，调整后即时生效。")
-        }
-        Section {
-            Picker("本章说卡片", selection: $settings.commentCardSize) {
-                Text("小").tag(0)
-                Text("标准").tag(1)
-                Text("大").tag(2)
+        if scope != .comments {
+            Section {
+                if scope == .all {
+                    ReaderLayoutControl(title: "字号", identifier: "font", value: settings.liveBinding(\.fontSize), range: 12...36)
+                }
+                ReaderLayoutControl(title: "行高倍率", identifier: "line", value: settings.liveBinding(\.lineSpacing), range: 0...20, usesHeightMultiplier: true)
+                ReaderLayoutControl(title: "段后倍率", identifier: "paragraph", value: settings.liveBinding(\.paragraphSpacing), range: 0...20, usesHeightMultiplier: true)
+            } header: { Text("文字排版") } footer: {
+                Text("行高与段后间距按字高倍率计算，每步 0.1。")
             }
-            .accessibilityIdentifier("reader.commentCard.size")
-            Toggle("显示「查看评论」入口", isOn: $settings.showCommentEntries)
-                .accessibilityIdentifier("reader.commentCard.showEntry")
-        } header: { Text("评论卡片") } footer: {
-            Text("只影响正文里的评论摘要。书源没有评论内容、只给「查看评论」时显示这条入口；关掉后正文更干净。")
+            Section {
+                Toggle("两端对齐", isOn: settings.liveBinding(\.fullJustify))
+                    .accessibilityIdentifier("layout-full-justify")
+                Toggle("底部对齐", isOn: settings.liveBinding(\.bottomJustify))
+                    .accessibilityIdentifier("layout-bottom-justify")
+                ReaderLayoutControl(title: "左边距", identifier: "left", value: settings.liveBinding(\.leftMargin), range: 0...60)
+                ReaderLayoutControl(title: "右边距", identifier: "right", value: settings.liveBinding(\.rightMargin), range: 0...60)
+                ReaderLayoutControl(title: "上边距", identifier: "top", value: settings.liveBinding(\.topMargin), range: 0...80)
+                ReaderLayoutControl(title: "下边距", identifier: "bottom", value: settings.liveBinding(\.bottomMargin), range: 0...80)
+            } header: { Text("边距与对齐") } footer: {
+                Text("边距单位 pt，调整后即时生效。")
+            }
+        }
+        if scope != .spacing {
+            Section {
+                Picker("本章说卡片", selection: settings.liveBinding(\.commentCardSize)) {
+                    Text("小").tag(0)
+                    Text("标准").tag(1)
+                    Text("大").tag(2)
+                }
+                .accessibilityIdentifier("reader.commentCard.size")
+                Toggle("显示「查看评论」入口", isOn: settings.liveBinding(\.showCommentEntries))
+                    .accessibilityIdentifier("reader.commentCard.showEntry")
+            } header: { Text("评论卡片") } footer: {
+                Text("只影响正文里的评论摘要。书源没有评论内容、只给「查看评论」时显示这条入口；关掉后正文更干净。")
+            }
         }
     }
 }
@@ -240,7 +248,7 @@ struct ReaderSettingsLinkRow<Destination: View>: View {
     }
 }
 
-private struct ReaderLayoutControl: View {
+struct ReaderLayoutControl: View {
     let title: String
     let identifier: String
     @Binding var value: Double

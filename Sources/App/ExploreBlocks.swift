@@ -179,9 +179,9 @@ struct ExploreBoardCard: View {
             } else {
                 let books = Array(list.prefix(board.previewCount))
                 switch board.layout {
-                case .bookCarousel: ExploreCoverShelf(books: books, size: .standard)
-                case .chart: ExploreChartShelf(books: books)
-                default: ExploreCoverShelf(books: books, size: .compact)
+                case .bookCarousel: ExploreCoverShelf(books: books, size: .standard, categoryBooks: list)
+                case .chart: ExploreChartShelf(books: books, categoryBooks: list)
+                default: ExploreCoverShelf(books: books, size: .compact, categoryBooks: list)
                 }
             }
         } else if store.hasFailed(category) {

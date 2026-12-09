@@ -41,6 +41,56 @@ final class CoverTurnTests: XCTestCase {
         add(screenshot)
     }
 
+    func testTranslationMovesBothPagesTogetherInBothDirections() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--cover-mode", "--cover-translation"]
+        app.launch()
+        expect(app, chapter: 0, page: 0, commits: 0)
+        for direction in [1.0, -1.0] {
+            let forward = direction > 0
+            try drag(app, from: forward ? 0.86 : 0.14, to: forward ? 0.16 : 0.84)
+            expect(app, chapter: 0, page: forward ? 1 : 0, commits: 0)
+            let (_, during, raw) = try metrics(app)
+            let fromX = try XCTUnwrap(during[forward ? "coverX" : "underX"] as? Double)
+            let toX = try XCTUnwrap(during[forward ? "underX" : "coverX"] as? Double)
+            let width = try XCTUnwrap(during["width"] as? Double)
+            XCTAssertLessThan(fromX * direction, -1, raw)
+            XCTAssertGreaterThan(toX * direction, 1, raw)
+            XCTAssertEqual(toX - fromX, direction * width, accuracy: 0.1, raw)
+            XCTAssertEqual(during["corner"] as? Double, 0, raw)
+            XCTAssertEqual(during["dim"] as? Double, 0, raw)
+        }
+    }
+
+    func testInstantSwipesTapsAndChapterCompletion() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--cover-mode", "--cover-instant"]
+        app.launch()
+        expect(app, chapter: 0, page: 0, commits: 0)
+        try drag(app, from: 0.86, to: 0.77)
+        expect(app, chapter: 0, page: 0, commits: 0)
+        try drag(app, from: 0.86, to: 0.16)
+        expect(app, chapter: 0, page: 1, commits: 0)
+        let (current, during, raw) = try metrics(app)
+        XCTAssertEqual(current["idle"] as? Bool, true, raw)
+        XCTAssertTrue(during.isEmpty, raw)  // 手势期间不产生任何视觉跟手进度。
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.09, dy: 0.55)).tap()
+        expect(app, chapter: 0, page: 0, commits: 0)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0.55)).tap()
+        expect(app, chapter: 0, page: 1, commits: 0)
+        try drag(app, from: 0.86, to: 0.16)
+        expect(app, chapter: 1, page: 0, commits: 1)
+        app.buttons["cover-external"].tap()
+        expect(app, chapter: 2, page: 0, commits: 1)
+        let completions = app.staticTexts["cover-completions"]
+        let completed = NSPredicate(format: "label == %@", "2") // 快照接纳、外部换章各完成一次。
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: completed, object: completions)],
+                                      timeout: 6), .completed)
+    }
+
     private func drag(_ app: XCUIApplication, from: CGFloat, to: CGFloat) throws {
         app.buttons["cover-arm"].tap()
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.55))
@@ -59,7 +109,8 @@ final class CoverTurnTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: condition, object: state)], timeout: 6), .completed,
                        state.exists ? state.label : "missing", file: file, line: line)
     }
-    private func assertCover(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func metrics(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line)
+        throws -> ([String: Any], [String: Any], String) {
         app.buttons["cover-inspect"].tap()
         // 同 NativeReaderTests：点完立刻读会拿到初始空串，等报告写出字段再解析。
         let metrics = app.staticTexts["cover-metrics"]
@@ -73,6 +124,10 @@ final class CoverTurnTests: XCTestCase {
         let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
         let current = try XCTUnwrap(report["current"] as? [String: Any])
         let during = try XCTUnwrap(report["during"] as? [String: Any])
+        return (current, during, raw)
+    }
+    private func assertCover(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) throws {
+        let (current, during, raw) = try metrics(app, file: file, line: line)
         XCTAssertEqual(current["idle"] as? Bool, true, raw, file: file, line: line)
         XCTAssertEqual(during["tracking"] as? Bool, true, raw, file: file, line: line)
         XCTAssertEqual(try XCTUnwrap(during["underX"] as? Double), 0, accuracy: 0.1, file: file, line: line)

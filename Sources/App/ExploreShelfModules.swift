@@ -4,11 +4,12 @@ import SwiftUI
 struct ExploreCoverShelf: View {
     let books: [Book]
     let size: ExploreReferenceCover.Size
+    var categoryBooks: [Book] = []
 
     var body: some View {
         ExploreRail(spacing: 15, trailing: 20, top: 4, bottom: 24) {
             ForEach(Array(books.enumerated()), id: \.offset) { _, book in
-                ExploreCoverLink(book: book, size: size)
+                ExploreCoverLink(book: book, size: size, categoryBooks: categoryBooks)
             }
         }
     }
@@ -17,10 +18,11 @@ struct ExploreCoverShelf: View {
 struct ExploreCoverLink: View {
     let book: Book
     let size: ExploreReferenceCover.Size
+    let categoryBooks: [Book]
 
     var body: some View {
         NavigationLink {
-            BookDetailView(book: book)
+            BookDetailView(book: book, categoryBooks: categoryBooks)
         } label: {
             ExploreReferenceCover(book: book, size: size)
                 .contentShape(Rectangle())
@@ -39,11 +41,11 @@ struct ExploreAsymmetricShelf<Tail: View>: View {
         if let first = books.first {
             let pairs = ExploreShelfRows.groups(Array(books.dropFirst()), size: 2)
             ExploreRail(spacing: 12, trailing: 28, top: 6, bottom: 26) {
-                ExploreCoverLink(book: first, size: .main)
+                ExploreCoverLink(book: first, size: .main, categoryBooks: books)
                 ForEach(pairs.indices, id: \.self) { index in
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(pairs[index]) { book in
-                            ExploreCoverLink(book: book, size: .mini)
+                            ExploreCoverLink(book: book, size: .mini, categoryBooks: books)
                         }
                     }
                 }
@@ -61,6 +63,7 @@ extension ExploreAsymmetricShelf where Tail == EmptyView {
 struct ExploreChartShelf: View {
     @Environment(\.colorScheme) private var scheme
     let books: [Book]
+    var categoryBooks: [Book] = []
 
     var body: some View {
         let columns = ExploreShelfRows.groups(books, size: 3)
@@ -70,7 +73,7 @@ struct ExploreChartShelf: View {
                 VStack(alignment: .leading, spacing: 11) {
                     ForEach(Array(columns[column].enumerated()), id: \.offset) { row, book in
                         NavigationLink {
-                            BookDetailView(book: book)
+                            BookDetailView(book: book, categoryBooks: categoryBooks)
                         } label: {
                             ExploreChartEntry(book: book, rank: column * 3 + row + 1)
                         }
