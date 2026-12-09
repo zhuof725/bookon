@@ -28,7 +28,7 @@ jobs:
     # iOS 26 SDK（glassEffect 等 Liquid Glass API）在 Sources/App 里是硬依赖，
     # 旧镜像的 SDK 编不过（ThemePalette.swift `generic parameter 'R' could not be inferred`）。
     # 2026-10-21：整个 job 统一跑 macos-26，不再按 suite 分流。
-    runs-on: ${{ github.ref == 'refs/heads/feature/reader-settings-categories' && 'macos-15' || 'macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
