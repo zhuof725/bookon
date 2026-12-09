@@ -237,7 +237,9 @@ struct ReaderView: View {
 
     private var theme: (bg: Color, fg: Color, name: String) { settings.currentPaper }
 
-    var body: some View {
+    var body: some View { readerLifecycle }
+
+    private var readerCanvas: some View {
         ZStack {
             theme.bg.ignoresSafeArea()
             if settings.usesImageBackground {
@@ -289,6 +291,10 @@ struct ReaderView: View {
                 continuousScrollBody
             }
         }
+    }
+
+    private var readerWithControls: some View {
+        readerCanvas
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
@@ -340,6 +346,10 @@ struct ReaderView: View {
                     .accessibilityIdentifier("reader.notice")
             }
         }
+    }
+
+    private var readerWithPresentations: some View {
+        readerWithControls
         .sheet(isPresented: $showBookmarks) {
             ReaderBookmarkList(book: book, currentChapter: index, onOpen: { item in
                 showBookmarks = false
@@ -425,6 +435,10 @@ struct ReaderView: View {
                            onSelect: { target in showToc = false; openChapter(target) },
                            onRefresh: tocRefreshAction)
         }
+    }
+
+    private var readerWithTransientLayers: some View {
+        readerWithPresentations
         .overlay {
             if loading && (!text.isEmpty || !blocks.isEmpty || !pages.isEmpty) {
                 ZStack {
@@ -464,6 +478,10 @@ struct ReaderView: View {
                 CommentSheet(url: u, content: target.content)
             }
         }
+    }
+
+    private var readerLifecycle: some View {
+        readerWithTransientLayers
         .onChange(of: scenePhase) { phase in
             if phase != .active {
                 accumulateReadingTime()
