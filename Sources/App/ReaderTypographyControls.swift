@@ -24,19 +24,8 @@ struct ReaderAppearanceControls: View {
     private var customColor: Binding<Color> {
         let settings = self.settings
         return Binding(get: { settings.customBackgroundColor }, set: { color in
-            settings.objectWillChange.send()
-            settings.customBackgroundHex = Self.hex(color)
+            if let hex = ReaderThemeColor.hex(color) { settings.setCustomPaperColor(hex) }
         })
-    }
-
-    private static func hex(_ color: Color) -> String {
-        let ui = UIColor(color)
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        guard ui.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return "F5EFE0" }
-        return String(format: "%02X%02X%02X",
-                      Int((min(max(red, 0), 1) * 255).rounded()),
-                      Int((min(max(green, 0), 1) * 255).rounded()),
-                      Int((min(max(blue, 0), 1) * 255).rounded()))
     }
 
     var body: some View {
@@ -82,11 +71,7 @@ struct ReaderAppearanceControls: View {
                         Text(imageError).appFont(.caption).foregroundStyle(.red)
                     }
                     if !settings.backgroundImageID.isEmpty {
-                        Button("移除背景图片", role: .destructive) {
-                            settings.objectWillChange.send()
-                            settings.backgroundImageID = ""
-                            settings.backgroundMode = 1
-                        }
+                        Button("移除背景图片", role: .destructive) { settings.removeBackgroundImage() }
                         .accessibilityIdentifier("reader.background.image.remove")
                     }
                 }
@@ -102,16 +87,15 @@ struct ReaderAppearanceControls: View {
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
             imageError = nil
+            let target = settings.dayNightMode
             Task { @MainActor in
+                defer { photoItem = nil }
                 do {
                     guard let data = try await item.loadTransferable(type: Data.self) else {
                         imageError = "没有读到图片，请换一张。"; return
                     }
-                    let id = try ThemeAssetStore.shared.importData(data)
-                    settings.objectWillChange.send()
-                    settings.backgroundImageID = id
-                    settings.backgroundMode = 2
-                    photoItem = nil
+                    guard settings.dayNightMode == target else { return }
+                    settings.setBackgroundImage(try ThemeAssetStore.shared.importData(data))
                 } catch {
                     imageError = "图片保存失败：\(error.localizedDescription)"
                 }

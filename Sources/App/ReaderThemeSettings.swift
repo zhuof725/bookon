@@ -27,6 +27,8 @@ struct ReaderThemeSettings: View {
 
     @State private var presets: [ReaderThemePreset] = []
     @State private var photoItem: PhotosPickerItem?
+    @State private var choosingPhoto = false
+    @State private var photoMode: ReaderDayNightMode?
     @State private var savePrompt = false
     @State private var draftName = ""
     @State private var pendingDelete: ReaderThemePreset?
@@ -45,8 +47,8 @@ struct ReaderThemeSettings: View {
         turnGestureSection
         themeSection(for: .day, title: "浅色主题")
         themeSection(for: .night, title: "深色主题")
+        themePairingSection
         paperSection
-        textColorSection
         fontSection
         decorationSection
         Section("间距设置") { spacingSectionView }
@@ -61,10 +63,6 @@ struct ReaderThemeSettings: View {
     private var modifiers: some View {
         resetSection
         .tint(accent)
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            loadPhoto(item)
-        }
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: [.json, .plainText, .text],
                       allowsMultipleSelection: false) { result in
@@ -197,69 +195,33 @@ struct ReaderThemeSettings: View {
 
     // MARK: 背景与主题
 
-    private var paperSection: some View {
+    private var themePairingSection: some View {
         Section {
-            Picker("背景", selection: backgroundModeBinding) {
-                Text("预设").tag(0)
-                Text("纯色").tag(1)
-                Text("图片").tag(2)
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("reader.background.mode")
-
-            backgroundPreview
-
-            if settings.backgroundMode != 0 {
-                ColorPicker("背景颜色", selection: paperColorBinding, supportsOpacity: false)
-                    .accessibilityIdentifier("reader.background.color")
-                if settings.backgroundMode == 2 {
-                    let photoTitle = settings.backgroundImageID.isEmpty ? "选择背景图片" : "更换背景图片"
-                    PhotosPicker(selection: $photoItem, matching: .images) {
-                        Label(photoTitle,
-                              systemImage: "photo")
-                            .foregroundStyle(accent)
-                    }
-                    .accessibilityIdentifier("reader.background.image")
-                    if !settings.backgroundImageID.isEmpty {
-                        Button("移除背景图片", role: .destructive) {
-                            settings.objectWillChange.send()
-                            settings.backgroundImageID = ""
-                            settings.backgroundMode = 1
-                        }
-                        .accessibilityIdentifier("reader.background.image.remove")
-                    }
-                }
-            }
-
-            Toggle(isOn: followsSystemBinding) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("跟随系统深浅色")
-                    Text("日间与夜间各存一套背景和排版")
-                        .appFont(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .accessibilityIdentifier("reader.settings.followSystem")
-        } header: {
-            HStack(spacing: 6) {
-                Image(systemName: settings.dayNightMode.symbol)
-                Text("背景与主题")
-            }
+            Toggle("跟随系统深浅色", isOn: followsSystemBinding)
+                .accessibilityIdentifier("reader.settings.followSystem")
+            pairedTheme("浅色主题", mode: .day, identifier: "day")
+            pairedTheme("深色主题", mode: .night, identifier: "night")
         } footer: {
-            Text("图片背景会原样铺满，底色只用来决定文字黑/白。图片不会进入导出的主题文件。")
+            Text(settings.followsSystemAppearance
+                 ? "系统切换到深色模式时自动使用深色主题，切回浅色时恢复浅色主题。在上方点击主题即可更改配对。"
+                 : "开启跟随系统后，将随系统深浅色自动切换阅读主题。在上方点击主题即可更改配对。")
+                .appFont(.body)
+                .foregroundStyle(palette.primary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private var backgroundModeBinding: Binding<Int> {
-        Binding(get: { settings.backgroundMode }, set: { settings.setBackgroundMode($0) })
-    }
-
-    private var paperColorBinding: Binding<Color> {
-        Binding(get: { settings.customBackgroundColor }, set: { color in
-            guard let hex = ReaderThemeColor.hex(color) else { return }
-            settings.objectWillChange.send()
-            settings.customBackgroundHex = hex
-        })
+    private func pairedTheme(_ title: String, mode: ReaderDayNightMode, identifier: String) -> some View {
+        let name = settings.pairedThemeName(for: mode)
+        return LabeledContent {
+            Text(name).foregroundStyle(palette.primary)
+        } label: {
+            Text(title)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(name)
+        .accessibilityIdentifier("reader.theme.paired.\(identifier)")
     }
 
     private var followsSystemBinding: Binding<Bool> {
@@ -267,29 +229,61 @@ struct ReaderThemeSettings: View {
                 set: { settings.setFollowsSystemAppearance($0, system: systemMode) })
     }
 
-    /// 小块正文预览：改动立刻可见，但不嵌入真正的分页视图。
-    private var backgroundPreview: some View {
-        let paper = settings.currentPaper
-        return VStack(alignment: .leading, spacing: 4) {
-            Text("尚书 · 第一章")
-                .appFont(.subheadline.weight(.semibold))
-                .opacity(settings.titleVisible ? 1 : 0.35)
-            Text("　　夜色刚落下来，檐下的灯笼才点起，风把半卷的书页翻了过去。")
-                .appFont(.footnote)
-                .lineSpacing(CGFloat(settings.lineSpacing))
-                .frame(maxWidth: .infinity, alignment: settings.bodyCenter ? .center : .leading)
+    private var paperSection: some View {
+        Section {
+            ReaderPaperPreview(settings: settings)
+                .padding(.top, 8)
+                .listRowSeparator(.hidden, edges: .bottom)
+            imageBackgroundRow
+            ColorPicker("文字颜色", selection: textColorBinding, supportsOpacity: false)
+                .accessibilityIdentifier("reader.text.color")
+            ColorPicker("背景颜色", selection: paperColorBinding, supportsOpacity: false)
+                .accessibilityIdentifier("reader.background.color")
+            if settings.usesImageBackground {
+                Button("更换背景图片", systemImage: "photo", action: openPhotoPicker)
+                    .disabled(photoItem != nil)
+                    .accessibilityIdentifier("reader.background.image")
+                Button("移除背景图片", role: .destructive) { settings.removeBackgroundImage() }
+                    .disabled(photoItem != nil)
+                    .accessibilityIdentifier("reader.background.image.remove")
+            }
+        } header: {
+            sectionHeading("背景设置")
         }
-        .padding(12)
-        .foregroundStyle(paper.fg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(paper.bg, in: RoundedRectangle(cornerRadius: AppLayout.radiusControl, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: AppLayout.radiusControl, style: .continuous)
-                .strokeBorder(palette.border.opacity(0.5), lineWidth: AppLayout.hairline)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("背景预览，当前为\(paper.name)")
-        .accessibilityIdentifier("reader.background.preview")
+    }
+
+    private var imageBackgroundRow: some View {
+        Toggle("使用背景图", isOn: imageBackgroundBinding)
+            .disabled(photoItem != nil)
+            .accessibilityIdentifier("reader.background.useImage")
+            .listRowSeparator(.hidden, edges: .top)
+            .photosPicker(isPresented: $choosingPhoto, selection: $photoItem, matching: .images)
+            .onChange(of: photoItem) { _, item in
+                if let item, let target = photoMode { loadPhoto(item, for: target) }
+            }
+    }
+
+    private var imageBackgroundBinding: Binding<Bool> {
+        Binding(get: { settings.usesImageBackground }, set: { enabled in
+            if !enabled {
+                settings.disableBackgroundImage()
+            } else if !settings.backgroundImageID.isEmpty {
+                settings.setBackgroundImage(settings.backgroundImageID)
+            } else {
+                openPhotoPicker()
+            }
+        })
+    }
+
+    private func openPhotoPicker() {
+        photoMode = settings.dayNightMode
+        choosingPhoto = true
+    }
+
+    private var paperColorBinding: Binding<Color> {
+        Binding(get: { settings.currentPaper.bg }, set: { color in
+            if let hex = ReaderThemeColor.hex(color) { settings.setCustomPaperColor(hex) }
+        })
     }
 
     private func themeSection(for mode: ReaderDayNightMode, title: String) -> some View {
@@ -341,36 +335,9 @@ struct ReaderThemeSettings: View {
 
     // MARK: 字色与纸色
 
-    private var textColorSection: some View {
-        Section {
-            ColorPicker("文字颜色", selection: textColorBinding, supportsOpacity: false)
-                .accessibilityIdentifier("reader.text.color")
-            if hasCustomTextColor {
-                Button("恢复自动配色") {
-                    settings.objectWillChange.send()
-                    settings.customTextHex = ""
-                }
-                .accessibilityIdentifier("reader.text.color.reset")
-            }
-        } header: {
-            Text("文字颜色")
-        } footer: {
-            Text("自动配色按纸色取黑或白，保证对比度。导出的主题只带颜色值。")
-        }
-    }
-
-    private var hasCustomTextColor: Bool {
-        (ReaderThemeLimits.normalizeHex(settings.customTextHex, allowingEmpty: true) ?? "").isEmpty == false
-    }
-
     private var textColorBinding: Binding<Color> {
-        Binding(get: {
-            if let color = ReaderThemeColor.opaque(settings.customTextHex) { return color }
-            return settings.currentPaper.fg
-        }, set: { color in
-            guard let hex = ReaderThemeColor.hex(color) else { return }
-            settings.objectWillChange.send()
-            settings.customTextHex = hex
+        Binding(get: { settings.currentPaper.fg }, set: { color in
+            if let hex = ReaderThemeColor.hex(color) { settings.liveBinding(\.customTextHex).wrappedValue = hex }
         })
     }
 
@@ -378,9 +345,15 @@ struct ReaderThemeSettings: View {
 
     private var fontSection: some View {
         Section {
-            ReaderLayoutControl(title: "字号", identifier: "theme.font",
-                                value: settings.liveBinding(\.fontSize),
-                                range: ReaderThemeLimits.fontSize)
+            HStack(spacing: AppLayout.gapS) {
+                Text("A").font(.system(size: 11)).accessibilityHidden(true)
+                Slider(value: settings.liveBinding(\.fontSize), in: ReaderThemeLimits.fontSize, step: 1)
+                    .accessibilityLabel("正文字号")
+                    .accessibilityValue("\(Int(settings.fontSize)) 磅")
+                    .accessibilityIdentifier("layout-slider-theme.font")
+                Text("A").font(.system(size: 34)).accessibilityHidden(true)
+            }
+            .frame(minHeight: AppLayout.controlHeight)
             VStack(spacing: 4) {
                 HStack {
                     Text("字重")
@@ -411,11 +384,15 @@ struct ReaderThemeSettings: View {
             }
             Toggle("正文下划线", isOn: settings.liveBinding(\.bodyUnderline))
                 .accessibilityIdentifier("reader.text.underline")
+            if !settings.customTextHex.isEmpty {
+                Button("恢复自动文字颜色") { settings.liveBinding(\.customTextHex).wrappedValue = "" }
+                    .accessibilityIdentifier("reader.text.color.reset")
+            }
             ReaderSettingsLinkRow(symbol: "textformat", title: "字体管理", identifier: "reader.fontManager") {
                 FontManagerView()
             }
         } header: {
-            Text("字体")
+            sectionHeading("字体样式")
         } footer: {
             Text("字重从细到粗，0 为常规。字体文件属于个人内容，不会写进导出的主题。")
         }
@@ -655,18 +632,23 @@ struct ReaderThemeSettings: View {
 
     // MARK: 动作
 
-    private func loadPhoto(_ item: PhotosPickerItem) {
+    private func loadPhoto(_ item: PhotosPickerItem, for target: ReaderDayNightMode) {
         Task { @MainActor in
-            defer { photoItem = nil }
+            defer {
+                photoItem = nil
+                photoMode = nil
+            }
             do {
-                guard let data = try await item.loadTransferable(type: Data.self) else {
+                let data = try await item.loadTransferable(type: Data.self)
+                guard settings.dayNightMode == target else {
+                    message = ReaderThemeMessage(title: "阅读模式已切换", detail: "请在当前模式重新选择背景图。")
+                    return
+                }
+                guard let data else {
                     message = ReaderThemeMessage(title: "没有读到图片", detail: "请换一张本地图片再试。")
                     return
                 }
-                let id = try ThemeAssetStore.shared.importData(data)
-                settings.objectWillChange.send()
-                settings.backgroundImageID = id
-                settings.backgroundMode = 2
+                settings.setBackgroundImage(try ThemeAssetStore.shared.importData(data))
             } catch {
                 message = ReaderThemeMessage(title: "图片保存失败", detail: error.localizedDescription)
             }
@@ -745,6 +727,7 @@ struct ReaderThemeSettings: View {
             settings.backgroundImageID = ""
             settings.customBackgroundHex = "F5EFE0"
             settings.theme = settings.dayNightMode.defaultTheme
+            settings.appliedThemeName = ""
         case .text:
             settings.customTextHex = ""
             settings.fontSize = 20
@@ -765,6 +748,76 @@ struct ReaderThemeSettings: View {
             settings.showRunningHeader = false
             settings.showRunningFooter = true
         }
+    }
+}
+
+/// Independent of pagination: it reads the real paper, ink, font and optional
+/// background image, but never creates a book session or changes progress.
+private struct ReaderPaperPreview: View {
+    @ObservedObject var settings: ReadSettings
+    @ObservedObject private var fonts = ReadingFontManager.shared
+    @StateObject private var imageLoader = ThemeAssetImageLoader()
+    @ScaledMetric(relativeTo: .body) private var minimumHeight: CGFloat = 146
+
+    private var imageID: String? { settings.usesImageBackground ? settings.backgroundImageID : nil }
+    private var backgroundDescription: String { imageID == nil ? "当前使用纯色背景" : "当前使用图片背景" }
+    private var sampleFont: Font {
+        let size = CGFloat(settings.fontSize) * 1.25
+        let name = fonts.selectedPostScriptName
+        if !name.isEmpty { return .custom(name, size: size, relativeTo: .title2) }
+        let weight: Font.Weight
+        switch settings.bodyWeight {
+        case ..<(-0.7): weight = .thin
+        case ..<(-0.25): weight = .light
+        case 0.7...: weight = .bold
+        case 0.25...: weight = .semibold
+        default: weight = .regular
+        }
+        return .system(size: size, weight: weight)
+    }
+
+    var body: some View {
+        let paper = settings.currentPaper
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("背景预览").font(.headline)
+            Text(backgroundDescription).font(.footnote).opacity(0.82)
+            Spacer(minLength: 20)
+            Text("春风又绿江南岸，明月何时照我还。")
+                .font(sampleFont)
+                .tracking(CGFloat(settings.bodyTracking))
+                .underline(settings.bodyUnderline)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: settings.bodyCenter ? .center : .leading)
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .topLeading)
+        .foregroundStyle(paper.fg)
+        .background {
+            ZStack {
+                paper.bg
+                if let imageID, imageLoader.assetID == imageID, let image = imageLoader.image {
+                    GeometryReader { proxy in
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                    }
+                } else {
+                    LinearGradient(colors: [.white.opacity(0.16), .black.opacity(0.21)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .clipShape(shape)
+        .task(id: imageID) { await imageLoader.load(imageID) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("背景预览")
+        .accessibilityValue(backgroundDescription)
+        .accessibilityIdentifier("reader.background.preview")
     }
 }
 

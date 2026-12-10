@@ -32,6 +32,8 @@ struct ReaderModeLayout: Codable, Equatable {
     var backgroundMode: Int? = nil
     var backgroundHex: String? = nil
     var imageID: String? = nil
+    var imageFallbackMode: Int? = nil
+    var appliedThemeName: String? = nil
     var textHex: String? = nil
     var indent: Int? = nil
     var tracking: Double? = nil
@@ -100,6 +102,8 @@ final class ReadSettings: ObservableObject {
     @AppStorage("readerBackgroundMode") var backgroundMode: Int = 0
     @AppStorage("readerCustomBackgroundHex") var customBackgroundHex: String = "F5EFE0"
     @AppStorage("readerBackgroundImageID") var backgroundImageID: String = ""
+    @AppStorage("reader.background.imageFallbackMode.v1") private var imageFallbackMode = 1
+    @AppStorage("reader.appliedThemeName.v1") var appliedThemeName = ""
     /// 只迁移一次：图片背景第一次启用时默认卷页，之后尊重用户手动选择。
     @AppStorage("reader.imageCurlDefault.v1") private var imageCurlDefaultApplied: Bool = false
 
@@ -186,14 +190,22 @@ final class ReadSettings: ObservableObject {
         apply(storedLayout(for: target) ?? defaultLayout(for: target), for: target)
     }
 
+    private func layout(for target: ReaderDayNightMode) -> ReaderModeLayout {
+        target == dayNightMode ? currentLayout() : (storedLayout(for: target) ?? defaultLayout(for: target))
+    }
+
     func selectedTheme(for target: ReaderDayNightMode) -> Int? {
-        let stored: ReaderModeLayout
-        if target == dayNightMode {
-            stored = currentLayout()
-        } else {
-            stored = storedLayout(for: target) ?? defaultLayout(for: target)
-        }
-        return (stored.backgroundMode ?? 0) == 0 ? stored.theme : nil
+        let stored = layout(for: target)
+        return (stored.backgroundMode ?? 0) == 0 && (stored.appliedThemeName ?? "").isEmpty ? stored.theme : nil
+    }
+
+    func pairedThemeName(for target: ReaderDayNightMode) -> String {
+        let stored = layout(for: target)
+        if let name = stored.appliedThemeName, !name.isEmpty { return name }
+        if stored.backgroundMode == 2, !(stored.imageID ?? "").isEmpty { return "图片背景" }
+        if (stored.backgroundMode ?? 0) != 0 { return "自定义" }
+        let index = Self.themes.indices.contains(stored.theme) ? stored.theme : target.defaultTheme
+        return Self.themes[index].name
     }
 
     /// 跟随系统时仍可预设另一套色板，但不强行切换当前系统模式。
@@ -207,10 +219,11 @@ final class ReadSettings: ObservableObject {
             return
         }
         var layout = storedLayout(for: target) ?? defaultLayout(for: target)
-        guard layout.theme != index || (layout.backgroundMode ?? 0) != 0 else { return }
+        guard layout.theme != index || (layout.backgroundMode ?? 0) != 0 || !(layout.appliedThemeName ?? "").isEmpty else { return }
         objectWillChange.send()
         layout.theme = index
         layout.backgroundMode = 0
+        layout.appliedThemeName = nil
         saveLayout(layout, for: target)
     }
 
@@ -247,22 +260,57 @@ final class ReadSettings: ObservableObject {
         (ReaderHighlightPreset(rawValue: highlightStyle) ?? .automatic).color
     }
 
-    /// 切换背景模式；图片模式默认卷页，用户之后仍可在阅读方式里改回滑动。
+    /// 首次开启图片时沿用当前纸色作为底色，关闭时恢复图片之前的纸色模式。
     func setBackgroundMode(_ value: Int) {
+        guard (0...2).contains(value), backgroundMode != value else { return }
+        let previousMode = backgroundMode
         objectWillChange.send()
-        backgroundMode = value
         if value == 2 {
-            pageTurnStyle = 1
-            imageCurlDefaultApplied = true
+            if previousMode == 0, let hex = ReaderThemeColor.hex(currentPaper.bg) {
+                customBackgroundHex = hex
+            }
+            imageFallbackMode = previousMode == 0 ? 0 : 1
+            if !imageCurlDefaultApplied {
+                pageTurnStyle = PageTurnStyle.curl.rawValue
+                imageCurlDefaultApplied = true
+            }
         }
+        backgroundMode = value
+    }
+
+    func setBackgroundImage(_ id: String) {
+        guard ThemeAssetStore.isValidID(id) else { return }
+        liveBinding(\.backgroundImageID).wrappedValue = id
+        setBackgroundMode(2)
+    }
+
+    func disableBackgroundImage() {
+        guard backgroundMode == 2 else { return }
+        setBackgroundMode(imageFallbackMode == 0 ? 0 : 1)
+    }
+
+    func removeBackgroundImage() {
+        disableBackgroundImage()
+        liveBinding(\.backgroundImageID).wrappedValue = ""
+    }
+
+    func setCustomPaperColor(_ hex: String) {
+        guard let value = ReaderThemeLimits.normalizeHex(hex, allowingEmpty: false),
+              value != ReaderThemeColor.hex(currentPaper.bg) else { return }
+        objectWillChange.send()
+        if backgroundMode == 0 { backgroundMode = 1 }
+        customBackgroundHex = value
+        appliedThemeName = ""
+        if backgroundMode == 2 { imageFallbackMode = 1 }
     }
 
     /// 背景主题只在当前模式允许的色板里选；选预设会退出自定义背景。
     func selectTheme(_ index: Int) {
         guard dayNightMode.themeIndices.contains(index),
-              theme != index || backgroundMode != 0 else { return }
+              theme != index || backgroundMode != 0 || !appliedThemeName.isEmpty else { return }
         objectWillChange.send()
         backgroundMode = 0
+        appliedThemeName = ""
         theme = index
     }
 
@@ -342,6 +390,7 @@ final class ReadSettings: ObservableObject {
                          bottomJustify: bottomJustify, leftMargin: leftMargin, rightMargin: rightMargin,
                          topMargin: topMargin, bottomMargin: bottomMargin,
                          backgroundMode: backgroundMode, backgroundHex: customBackgroundHex, imageID: backgroundImageID,
+                         imageFallbackMode: imageFallbackMode, appliedThemeName: appliedThemeName,
                          textHex: customTextHex, indent: bodyIndent, tracking: bodyTracking, weight: bodyWeight,
                          center: bodyCenter, blankLines: paragraphBlankLines, underline: bodyUnderline)
     }
@@ -365,15 +414,21 @@ final class ReadSettings: ObservableObject {
         layout.backgroundMode = 0
         layout.backgroundHex = nil
         layout.imageID = nil
+        layout.imageFallbackMode = nil
+        layout.appliedThemeName = nil
         layout.textHex = nil
         return layout
     }
 
     private func apply(_ layout: ReaderModeLayout, for mode: ReaderDayNightMode) {
-        theme = mode.themeIndices.contains(layout.theme) ? layout.theme : mode.defaultTheme
+        let name = layout.appliedThemeName ?? ""
+        let allowed = name.isEmpty ? mode.themeIndices.contains(layout.theme) : Self.themes.indices.contains(layout.theme)
+        theme = allowed ? layout.theme : mode.defaultTheme
         backgroundMode = layout.backgroundMode ?? 0
         customBackgroundHex = layout.backgroundHex ?? (mode == .day ? "F5EFE0" : "202022")
         backgroundImageID = layout.imageID ?? ""
+        imageFallbackMode = layout.imageFallbackMode == 0 ? 0 : 1
+        appliedThemeName = name
         customTextHex = layout.textHex ?? ""
         bodyIndent = min(4, max(0, layout.indent ?? 2))
         bodyTracking = min(6, max(-3, layout.tracking ?? 0))

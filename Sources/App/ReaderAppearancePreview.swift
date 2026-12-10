@@ -8,6 +8,7 @@ struct ReaderAppearancePreview: View {
     @StateObject private var backgroundLoader = ThemeAssetImageLoader()
     private var paper: (bg: Color, fg: Color, name: String) { settings.currentPaper }
     private var modeTitle: String { settings.dayNightMode.title }
+    private var imageID: String? { settings.usesImageBackground ? settings.backgroundImageID : nil }
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("阅读外观 · 实时预览").appFont(.caption.weight(.semibold))
@@ -23,15 +24,13 @@ struct ReaderAppearancePreview: View {
             .background {
                 ZStack {
                     paper.bg
-                    if let image = backgroundLoader.image {
+                    if let imageID, backgroundLoader.assetID == imageID, let image = backgroundLoader.image {
                         Image(uiImage: image).resizable().scaledToFill()
                     }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16))
-            .task(id: settings.backgroundImageID) {
-                await backgroundLoader.load(settings.usesImageBackground ? settings.backgroundImageID : nil)
-            }
+            .task(id: imageID) { await backgroundLoader.load(imageID) }
             Text("\(modeTitle) · \(paper.name) · \(Int(settings.fontSize))pt · \(fonts.selectedDisplayName)；此处为可滚动文字样例，整页齐底与翻页动画以阅读页为准。")
                 .appFont(.caption2).foregroundStyle(.secondary).lineLimit(2)
         }.padding(12).modifier(SettingsGlassSurface())

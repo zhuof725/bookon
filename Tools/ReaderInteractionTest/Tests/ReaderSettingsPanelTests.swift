@@ -195,6 +195,101 @@ final class ReaderSettingsPanelTests: XCTestCase {
         expectState(["page=1", "turn=1", "status=true"])
     }
 
+    func testProfileThemeBackgroundAndFontStyle() throws {
+        app.launchArguments = [route, "--profile-reader-settings", "--reset-reader-settings",
+                               "--reader-settings-sample-wallpaper", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let profile = app.tabBars.firstMatch.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 12))
+        tap(profile)
+        let entry = app.buttons["library.readerSettings"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+        tap(entry)
+        XCTAssertTrue(app.segmentedControls.buttons["仿真"].firstMatch.waitForExistence(timeout: 6))
+
+        // SwiftUI Form can appear as a collection view in the AX hierarchy.
+        let collection = app.collectionViews.firstMatch
+        let scroll = collection.exists ? collection : app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.exists)
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.76))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.56))
+        let elements = app.descendants(matching: .any)
+        let follow = app.switches[prefix + "followSystem"]
+        let day = elements.matching(identifier: "reader.theme.paired.day").firstMatch
+        let night = elements.matching(identifier: "reader.theme.paired.night").firstMatch
+        let preview = elements.matching(identifier: "reader.background.preview").firstMatch
+        let useImage = app.switches["reader.background.useImage"]
+        let textColor = elements.matching(identifier: "reader.text.color").firstMatch
+        let backgroundColor = elements.matching(identifier: "reader.background.color").firstMatch
+        let fontStyle = app.staticTexts["字体样式"].firstMatch
+        let font = app.sliders["layout-slider-theme.font"]
+
+        // Move in short steps without requiring the entire section to fit on
+        // one screen. Only the controls we interact with need to be hittable.
+        func reveal(_ element: XCUIElement, tappable: Bool = false,
+                    file: StaticString = #filePath, line: UInt = #line) {
+            func visible() -> Bool {
+                guard element.exists else { return false }
+                let frame = element.frame
+                let viewport = scroll.frame.insetBy(dx: 0, dy: 12)
+                return !frame.isEmpty && viewport.contains(CGPoint(x: frame.midX, y: frame.midY))
+                    && (!tappable || element.isHittable)
+            }
+            for _ in 0..<12 {
+                if visible() { return }
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
+            XCTAssertTrue(visible(), "Expected \(element) in the Theme viewport", file: file, line: line)
+        }
+
+        func assertAbove(_ upper: XCUIElement, _ lower: XCUIElement,
+                         file: StaticString = #filePath, line: UInt = #line) {
+            // Form may recycle a row once we have scrolled past it; reveal
+            // only scrolls down, so that row has already been seen in order.
+            guard upper.exists, !upper.frame.isEmpty else { return }
+            XCTAssertLessThan(upper.frame.midY, lower.frame.midY, "Expected \(upper) above \(lower)",
+                              file: file, line: line)
+        }
+
+        reveal(follow, tappable: true)
+        XCTAssertEqual(follow.value as? String, "0")
+        tap(follow)
+        XCTAssertEqual(follow.value as? String, "1")
+
+        reveal(day)
+        XCTAssertEqual(day.value as? String, "米黄")
+        assertAbove(follow, day)
+        reveal(night)
+        XCTAssertEqual(night.value as? String, "夜间")
+        assertAbove(day, night)
+        reveal(preview)
+        XCTAssertEqual(preview.value as? String, "当前使用纯色背景")
+        assertAbove(night, preview)
+        reveal(useImage, tappable: true)
+        XCTAssertEqual(useImage.value as? String, "0")
+        assertAbove(preview, useImage)
+        tap(useImage)
+        XCTAssertEqual(useImage.value as? String, "1")
+        XCTAssertEqual(preview.value as? String, "当前使用图片背景")
+        tap(useImage)
+        XCTAssertEqual(useImage.value as? String, "0")
+        XCTAssertEqual(preview.value as? String, "当前使用纯色背景")
+        reveal(textColor)
+        assertAbove(useImage, textColor)
+        reveal(backgroundColor)
+        assertAbove(textColor, backgroundColor)
+        reveal(fontStyle)
+        assertAbove(textColor, fontStyle)
+        assertAbove(backgroundColor, fontStyle)
+        reveal(font, tappable: true)
+        assertAbove(fontStyle, font)
+        capture("reader-theme-background")
+
+        let initialFont = try XCTUnwrap(font.value as? String)
+        font.adjust(toNormalizedSliderPosition: 0.75)
+        XCTAssertNotEqual(try XCTUnwrap(font.value as? String), initialFont)
+    }
+
     private func capture(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name

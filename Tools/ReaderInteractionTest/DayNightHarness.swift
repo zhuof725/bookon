@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 阅读设置里的日间/夜间：验证两套排版各自保存、切换整套生效。
 /// 启动参数 `--reset-day-night` 把相关 UserDefaults 清回默认，供 UI 测试重复运行。
@@ -89,6 +90,7 @@ struct ReaderSettingsHarnessView: View {
             "lineSpacing", "paragraphSpacing", "readerLineHeightTenths", "readerParagraphHeightTenths",
             "readerFullJustify", "readerBottomJustify", "leftMargin", "rightMargin", "topMargin", "bottomMargin",
             "readerBackgroundMode", "readerCustomBackgroundHex", "readerBackgroundImageID", "reader.imageCurlDefault.v1",
+            "reader.appliedThemeName.v1", "reader.background.imageFallbackMode.v1",
             "pageMode", "pageTurnStyle", "reader.runningHeader.v1", "reader.runningFooter.v1", "reader.aloud.highlight.v1",
             "reader.screen.keepAwake", "reader.screen.showStatusBar", "reader.interface.followThemeFont",
             "reader.gestures.fullScreenPageTurn", "reader.gestures.swipeUpExit",
@@ -96,8 +98,25 @@ struct ReaderSettingsHarnessView: View {
             "reader.text.indent", "reader.text.tracking", "reader.text.weight", "reader.text.center",
             "reader.text.blankLines", "reader.text.underline", "reader.text.inkHex", "reader.regexHighlight.v1"
         ]
-        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
-        if !cleanOnly { UserDefaults.standard.set(false, forKey: "reader.followSystemAppearance.v1") }
+        let defaults = UserDefaults.standard
+        let fixtureImageKey = "reader-settings-fixture.wallpaperID"
+        if let previous = defaults.string(forKey: fixtureImageKey) {
+            ThemeAssetStore.shared.remove(previous)
+            defaults.removeObject(forKey: fixtureImageKey)
+        }
+        for key in keys { defaults.removeObject(forKey: key) }
+        if !cleanOnly { defaults.set(false, forKey: "reader.followSystemAppearance.v1") }
+        if !cleanOnly, arguments.contains("--reader-settings-sample-wallpaper") {
+            let size = CGSize(width: 40, height: 40)
+            let image = UIGraphicsImageRenderer(size: size).image { context in
+                UIColor(red: 0.82, green: 0.89, blue: 0.92, alpha: 1).setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+            }
+            if let data = image.pngData(), let id = try? ThemeAssetStore.shared.importData(data) {
+                defaults.set(id, forKey: fixtureImageKey)
+                defaults.set(id, forKey: "readerBackgroundImageID")
+            }
+        }
     }()
 
     init() { _ = Self.resetDefaults }

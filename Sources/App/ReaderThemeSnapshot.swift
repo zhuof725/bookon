@@ -246,6 +246,7 @@ extension ReadSettings {
         let mode = snapshot.backgroundMode == 2 ? 1 : ReaderThemeLimits.clamp(snapshot.backgroundMode, 0...1)
         backgroundMode = mode
         theme = validTheme
+        appliedThemeName = snapshot.name
         if let hex = ReaderThemeLimits.normalizeHex(snapshot.backgroundHex, allowingEmpty: false) {
             customBackgroundHex = hex
         }
