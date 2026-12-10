@@ -171,6 +171,40 @@ private struct ReaderPreferencesPage<Speech: View>: View {
     }
 
     var body: some View {
+        Group {
+            if let onBack {
+                // A tab's descendants cannot reliably configure the toolbar of the
+                // navigation stack outside TabView. Keep this header inside the tab.
+                form
+                    .safeAreaInset(edge: .top, spacing: 0) { profileHeader(onBack: onBack) }
+                    .toolbar(.hidden, for: .navigationBar)
+                    .sheet(item: $route) { target in
+                        ReaderSettingsSubpage(settings: settings, destination: target, onEditFurniture: nil)
+                    }
+            } else {
+                form
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .principal) { tabs }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成", action: onDone)
+                                .fontWeight(.semibold)
+                                .accessibilityIdentifier("reader.settings.done")
+                        }
+                    }
+                    .navigationDestination(item: $route) { target in
+                        ReaderSettingsForm(settings: settings, destination: target, onEditFurniture: onEditFurniture)
+                    }
+            }
+        }
+        .background { AppThemeCanvas().ignoresSafeArea() }
+        .foregroundStyle(palette.primary)
+        .tint(palette.accent)
+        .readerInterfaceFont(settings.interfaceUsesThemeFont)
+        .accessibilityIdentifier("reader.preferences")
+    }
+
+    private var form: some View {
         Form {
             switch tab {
             case .theme: ReaderThemeSettings(settings: settings, onOpen: { route = $0 })
@@ -180,32 +214,59 @@ private struct ReaderPreferencesPage<Speech: View>: View {
         }
         .id(tab)
         .scrollContentBackground(.hidden)
-        .background { AppThemeCanvas().ignoresSafeArea() }
-        .foregroundStyle(palette.primary)
-        .navigationTitle("阅读设置")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                if let onBack {
-                    Button(action: onBack) { Image(systemName: "chevron.backward") }
-                        .accessibilityLabel("返回我的")
-                        .accessibilityIdentifier("reader.settings.back")
-                }
+    }
+
+    private func profileHeader(onBack: @escaping () -> Void) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: AppLayout.gapS) {
+                backButton(action: onBack)
+                Spacer(minLength: 0)
+                profileTabs
+                Spacer(minLength: 0)
+                doneButton
             }
-            ToolbarItem(placement: .principal) { tabs }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("完成", action: onDone)
-                    .fontWeight(.semibold)
-                    .accessibilityIdentifier("reader.settings.done")
+            VStack(spacing: AppLayout.gapS) {
+                HStack { backButton(action: onBack); Spacer(); doneButton }
+                profileTabs
             }
         }
-        .navigationDestination(item: $route) { target in
-            ReaderSettingsForm(settings: settings, destination: target, onEditFurniture: onEditFurniture)
+        .padding(.horizontal, AppLayout.pageInset)
+        .padding(.vertical, AppLayout.headerTopInset)
+        .frame(maxWidth: .infinity)
+        .background(.bar)
+    }
+
+    private func backButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "chevron.backward")
+                .font(.body.weight(.semibold))
+                .frame(width: AppLayout.controlHeight, height: AppLayout.controlHeight)
+                .contentShape(Capsule())
+                .appGlass(in: Capsule(), tint: palette.surface)
         }
-        .tint(palette.accent)
-        .readerInterfaceFont(settings.interfaceUsesThemeFont)
-        .accessibilityIdentifier("reader.preferences")
+        .buttonStyle(.plain)
+        .accessibilityLabel("返回我的")
+        .accessibilityIdentifier("reader.settings.back")
+    }
+
+    private var doneButton: some View {
+        Button(action: onDone) {
+            Text("完成").appFont(.body.weight(.semibold))
+                .fixedSize()
+                .padding(.horizontal, AppLayout.gapL)
+                .frame(minHeight: AppLayout.controlHeight)
+                .contentShape(Capsule())
+                .appGlass(in: Capsule(), tint: palette.surface)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("reader.settings.done")
+    }
+
+    private var profileTabs: some View {
+        tabs
+            .padding(AppLayout.gapXS)
+            .frame(minHeight: AppLayout.controlHeight)
+            .appGlass(in: Capsule(), tint: palette.surface)
     }
 
     private var tabs: some View {
