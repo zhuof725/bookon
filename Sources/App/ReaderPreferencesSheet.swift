@@ -158,6 +158,7 @@ private struct ReaderPreferencesPage<Speech: View>: View {
     let speech: () -> Speech
     @State private var tab: ReaderPreferencesTab
     @State private var route: ReaderSettingsDestination?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @ThemePalette private var palette
 
     init(settings: ReadSettings, initialTab: ReaderPreferencesTab, onEditFurniture: (() -> Void)? = nil,
@@ -175,12 +176,14 @@ private struct ReaderPreferencesPage<Speech: View>: View {
             if let onBack {
                 // A tab's descendants cannot reliably configure the toolbar of the
                 // navigation stack outside TabView. Keep this header inside the tab.
-                form
-                    .safeAreaInset(edge: .top, spacing: 0) { profileHeader(onBack: onBack) }
-                    .toolbar(.hidden, for: .navigationBar)
-                    .sheet(item: $route) { target in
-                        ReaderSettingsSubpage(settings: settings, destination: target, onEditFurniture: nil)
-                    }
+                VStack(spacing: 0) {
+                    profileHeader(onBack: onBack)
+                    form
+                }
+                .toolbar(.hidden, for: .navigationBar)
+                .sheet(item: $route) { target in
+                    ReaderSettingsSubpage(settings: settings, destination: target, onEditFurniture: nil)
+                }
             } else {
                 form
                     .navigationBarTitleDisplayMode(.inline)
@@ -201,7 +204,6 @@ private struct ReaderPreferencesPage<Speech: View>: View {
         .foregroundStyle(palette.primary)
         .tint(palette.accent)
         .readerInterfaceFont(settings.interfaceUsesThemeFont)
-        .accessibilityIdentifier("reader.preferences")
     }
 
     private var form: some View {
@@ -217,17 +219,18 @@ private struct ReaderPreferencesPage<Speech: View>: View {
     }
 
     private func profileHeader(onBack: @escaping () -> Void) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: AppLayout.gapS) {
-                backButton(action: onBack)
-                Spacer(minLength: 0)
-                profileTabs
-                Spacer(minLength: 0)
-                doneButton
-            }
-            VStack(spacing: AppLayout.gapS) {
-                HStack { backButton(action: onBack); Spacer(); doneButton }
-                profileTabs
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: AppLayout.gapS) {
+                    HStack { backButton(action: onBack); Spacer(); doneButton }
+                    categoryPicker.pickerStyle(.menu)
+                }
+            } else {
+                HStack(spacing: AppLayout.gapS) {
+                    backButton(action: onBack)
+                    profileTabs.frame(maxWidth: .infinity)
+                    doneButton
+                }
             }
         }
         .padding(.horizontal, AppLayout.pageInset)
@@ -270,11 +273,14 @@ private struct ReaderPreferencesPage<Speech: View>: View {
     }
 
     private var tabs: some View {
+        categoryPicker.pickerStyle(.segmented)
+            .frame(minWidth: 156, idealWidth: 207, maxWidth: 252)
+    }
+
+    private var categoryPicker: some View {
         Picker("阅读设置分类", selection: $tab) {
             ForEach(ReaderPreferencesTab.allCases) { item in Text(item.title).tag(item) }
         }
-        .pickerStyle(.segmented)
-        .frame(minWidth: 156, idealWidth: 207, maxWidth: 252)
         .accessibilityIdentifier("reader.settings.tabs")
     }
 }

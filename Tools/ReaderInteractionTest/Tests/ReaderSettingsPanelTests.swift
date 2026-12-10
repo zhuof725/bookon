@@ -156,16 +156,21 @@ final class ReaderSettingsPanelTests: XCTestCase {
         tap(profile)
 
         let entry = app.buttons["library.readerSettings"]
-        let back = app.buttons[prefix + "back"]
-        let done = app.buttons[prefix + "done"]
+        let back = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                   prefix + "back", "返回我的")).firstMatch
+        let done = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                   prefix + "done", "完成")).firstMatch
         let curl = app.segmentedControls.buttons["仿真"].firstMatch
         let display = app.segmentedControls.buttons["显示"].firstMatch
         let speech = app.segmentedControls.buttons["朗读"].firstMatch
         XCTAssertTrue(entry.waitForExistence(timeout: 6))
         tap(entry)
         XCTAssertTrue(curl.waitForExistence(timeout: 6))
-        XCTAssertTrue(back.isHittable)
-        XCTAssertTrue(done.isHittable)
+        if !back.isHittable || !done.isHittable {
+            capture("profile-reader-settings-navigation-failure")
+        }
+        XCTAssertTrue(back.isHittable, app.debugDescription)
+        XCTAssertTrue(done.isHittable, app.debugDescription)
         XCTAssertTrue(profile.isSelected)
         XCTAssertTrue(bar.buttons["书架"].isHittable)
         tap(curl)
