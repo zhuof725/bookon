@@ -146,6 +146,50 @@ final class ReaderSettingsPanelTests: XCTestCase {
         XCTAssertTrue(app.textFields["reader.regexHighlight.editor.name"].exists)
     }
 
+    func testMyReadingSettingsUsesSamePageAndKeepsTabBar() {
+        app.launchArguments = [route, "--profile-reader-settings", "--reset-reader-settings",
+                               "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let bar = app.tabBars.firstMatch
+        let profile = bar.buttons["我的"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 12))
+        tap(profile)
+
+        let entry = app.buttons["library.readerSettings"]
+        let back = app.buttons[prefix + "back"]
+        let done = app.buttons[prefix + "done"]
+        let curl = app.segmentedControls.buttons["仿真"].firstMatch
+        let display = app.segmentedControls.buttons["显示"].firstMatch
+        let speech = app.segmentedControls.buttons["朗读"].firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+        tap(entry)
+        XCTAssertTrue(curl.waitForExistence(timeout: 6))
+        XCTAssertTrue(back.isHittable)
+        XCTAssertTrue(done.isHittable)
+        XCTAssertTrue(profile.isSelected)
+        XCTAssertTrue(bar.buttons["书架"].isHittable)
+        tap(curl)
+        capture("profile-reader-settings")
+
+        tap(display)
+        let statusBar = app.switches["reader.display.statusBar"]
+        XCTAssertTrue(statusBar.waitForExistence(timeout: 6))
+        XCTAssertEqual(statusBar.value as? String, "0")
+        tap(statusBar)
+        tap(speech)
+        XCTAssertTrue(app.staticTexts["reader-settings-fixture.speech"].waitForExistence(timeout: 5))
+        tap(back)
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+
+        tap(entry)
+        XCTAssertTrue(curl.waitForExistence(timeout: 6), "Reopening should start on 主题")
+        tap(done)
+        XCTAssertTrue(entry.waitForExistence(timeout: 6))
+        tap(bar.buttons["书架"])
+        XCTAssertTrue(state.waitForExistence(timeout: 6))
+        expectState(["page=1", "turn=1", "status=true"])
+    }
+
     private func capture(_ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name

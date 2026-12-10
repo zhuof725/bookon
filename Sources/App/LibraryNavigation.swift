@@ -5,10 +5,12 @@ import SwiftUI
 struct LibraryProfileView: View {
     @ThemePalette private var palette
     @EnvironmentObject var store: AppStore
+    @EnvironmentObject private var readerSettings: ReadSettings
     @ObservedObject private var fonts = ReadingFontManager.shared
     @ObservedObject private var themeStore = AppThemeStore.shared
     @ObservedObject private var aiStore = AIServiceStore.shared
     @State private var crashCount = 0
+    @State private var showReaderVoices = false
 
     /// 「我的」页底部显示的版本（装错包/没更新时一眼能看出来）。
     static var versionText: String {
@@ -18,9 +20,23 @@ struct LibraryProfileView: View {
         return "尚书 \(short) (build \(build))"
     }
     var body: some View {
+        LibraryReaderSettingsHost(settings: readerSettings) { open in
+            profile(openReaderSettings: open)
+        } speech: {
+            ReaderSpeechSettings(settings: readerSettings, aloud: ListeningCenter.shared.aloud,
+                                 openVoices: { showReaderVoices = true })
+        }
+        .sheet(isPresented: $showReaderVoices) {
+            AloudVoiceSheet(aloud: ListeningCenter.shared.aloud)
+        }
+    }
+
+    private func profile(openReaderSettings: @escaping () -> Void) -> some View {
         ScrollView {
             VStack(spacing: AppLayout.gapL) {
                 LibraryCard("阅读") {
+                    LibraryReaderSettingsLink(action: openReaderSettings)
+                    LibraryCardDivider()
                     NavigationLink {
                         LibraryStatisticsView(showsNavigationBar: true)
                     } label: {

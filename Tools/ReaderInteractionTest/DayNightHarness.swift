@@ -106,9 +106,48 @@ struct ReaderSettingsHarnessView: View {
         if Self.cleanOnly {
             // Don't construct ReadSettings here: its init can recreate migrated defaults.
             Text("测试设置已清理").accessibilityIdentifier("reader-settings-fixture.cleaned")
+        } else if Self.arguments.contains("--profile-reader-settings") {
+            ProfileHost()
         } else {
             PanelHost(narrow: Self.arguments.contains("--reader-settings-narrow"),
                       startsDark: Self.arguments.contains("--reader-settings-system-dark"))
+        }
+    }
+
+    private struct ProfileHost: View {
+        @StateObject private var settings = ReadSettings()
+        @State private var selection = LibraryTab.shelf
+
+        var body: some View {
+            NavigationStack {
+                LibraryTabContainer(selection: $selection) {
+                    Text("书架测试页")
+                        .accessibilityLabel("page=\(settings.pageMode) turn=\(settings.pageTurnStyle) status=\(settings.showSystemStatusBar)")
+                        .accessibilityIdentifier("reader-settings-fixture.state")
+                        .navigationTitle("书架")
+                } discover: {
+                    Text("发现")
+                } explore: {
+                    Text("探索")
+                } profile: {
+                    LibraryReaderSettingsHost(settings: settings) { open in
+                        ScrollView {
+                            LibraryReaderSettingsLink(action: open)
+                                .padding(AppLayout.pageInset)
+                        }
+                        .navigationTitle("我的")
+                        .toolbar(.visible, for: .navigationBar)
+                    } speech: {
+                        Section("测试朗读") {
+                            Text("朗读使用 App 播放控制器")
+                                .accessibilityIdentifier("reader-settings-fixture.speech")
+                        }
+                    }
+                } search: {
+                    Text("搜索")
+                }
+            }
+            .preferredColorScheme(.light)
         }
     }
 

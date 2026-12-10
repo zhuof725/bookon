@@ -87,53 +87,124 @@ private struct ReaderRegexHighlightSheet: View {
     }
 }
 
+/// Settings are shown inside the profile tab rather than pushed above the tab bar.
+struct LibraryReaderSettingsHost<Profile: View, Speech: View>: View {
+    @ObservedObject var settings: ReadSettings
+    @Environment(\.colorScheme) private var scheme
+    @State private var showsSettings = false
+    private let profile: (@escaping () -> Void) -> Profile
+    private let speech: () -> Speech
+
+    init(settings: ReadSettings,
+         @ViewBuilder profile: @escaping (@escaping () -> Void) -> Profile,
+         @ViewBuilder speech: @escaping () -> Speech) {
+        self.settings = settings
+        self.profile = profile
+        self.speech = speech
+    }
+
+    var body: some View {
+        if showsSettings {
+            ReaderPreferencesPage(settings: settings, initialTab: .theme, onBack: close, onDone: close) {
+                speech()
+            }
+            .onChange(of: scheme, initial: true) { _, scheme in
+                settings.syncSystemAppearance(scheme == .dark ? .night : .day)
+            }
+        } else {
+            profile { showsSettings = true }
+        }
+    }
+
+    private func close() { showsSettings = false }
+}
+
+struct LibraryReaderSettingsLink: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            SettingsGlassLabel(title: "阅读设置", symbol: "slider.horizontal.3")
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("library.readerSettings")
+    }
+}
+
 private struct ReaderPreferencesSheet<Speech: View>: View {
     @ObservedObject var settings: ReadSettings
+    let initialTab: ReaderPreferencesTab
     let onEditFurniture: (() -> Void)?
     @ViewBuilder let speech: () -> Speech
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ReaderPreferencesPage(settings: settings, initialTab: initialTab, onEditFurniture: onEditFurniture,
+                                  onDone: { dismiss() }) {
+                speech()
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.hidden)
+    }
+}
+
+private struct ReaderPreferencesPage<Speech: View>: View {
+    @ObservedObject var settings: ReadSettings
+    let onEditFurniture: (() -> Void)?
+    let onBack: (() -> Void)?
+    let onDone: () -> Void
+    let speech: () -> Speech
     @State private var tab: ReaderPreferencesTab
     @State private var route: ReaderSettingsDestination?
-    @Environment(\.dismiss) private var dismiss
     @ThemePalette private var palette
 
     init(settings: ReadSettings, initialTab: ReaderPreferencesTab, onEditFurniture: (() -> Void)? = nil,
-         @ViewBuilder speech: @escaping () -> Speech) {
+         onBack: (() -> Void)? = nil, onDone: @escaping () -> Void, @ViewBuilder speech: @escaping () -> Speech) {
         self.settings = settings
         self.onEditFurniture = onEditFurniture
+        self.onBack = onBack
+        self.onDone = onDone
         self.speech = speech
         _tab = State(initialValue: initialTab)
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                switch tab {
-                case .theme: ReaderThemeSettings(settings: settings, onOpen: { route = $0 })
-                case .display: ReaderDisplaySettings(settings: settings)
-                case .speech: speech()
+        Form {
+            switch tab {
+            case .theme: ReaderThemeSettings(settings: settings, onOpen: { route = $0 })
+            case .display: ReaderDisplaySettings(settings: settings)
+            case .speech: speech()
+            }
+        }
+        .id(tab)
+        .scrollContentBackground(.hidden)
+        .background { AppThemeCanvas().ignoresSafeArea() }
+        .foregroundStyle(palette.primary)
+        .navigationTitle("阅读设置")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                if let onBack {
+                    Button(action: onBack) { Image(systemName: "chevron.backward") }
+                        .accessibilityLabel("返回我的")
+                        .accessibilityIdentifier("reader.settings.back")
                 }
             }
-            .id(tab)
-            .scrollContentBackground(.hidden)
-            .background { AppThemeCanvas().ignoresSafeArea() }
-            .foregroundStyle(palette.primary)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) { tabs }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                        .fontWeight(.semibold)
-                        .accessibilityIdentifier("reader.settings.done")
-                }
+            ToolbarItem(placement: .principal) { tabs }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完成", action: onDone)
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("reader.settings.done")
             }
-            .navigationDestination(item: $route) { target in
-                ReaderSettingsForm(settings: settings, destination: target, onEditFurniture: onEditFurniture)
-            }
+        }
+        .navigationDestination(item: $route) { target in
+            ReaderSettingsForm(settings: settings, destination: target, onEditFurniture: onEditFurniture)
         }
         .tint(palette.accent)
         .readerInterfaceFont(settings.interfaceUsesThemeFont)
-        .presentationDetents([.large])
-        .presentationDragIndicator(.hidden)
         .accessibilityIdentifier("reader.preferences")
     }
 
