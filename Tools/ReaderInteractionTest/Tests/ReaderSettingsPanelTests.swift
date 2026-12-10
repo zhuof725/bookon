@@ -76,46 +76,81 @@ final class ReaderSettingsPanelTests: XCTestCase {
         XCTAssertEqual(footer.value as? String, "1")
         tap(header)
         tap(footer)
-        tap(app.buttons["reader-settings-fixture.done"])
+        tap(control("done"))
         expectState(["header=true", "footer=false"])
         XCTAssertTrue(control("tile.furniture").isHittable)
     }
 
-    func testCompleteSettingsSectionsAndLiveDisplay() {
+    func testMoreOpensThemeAndCanSwitchToDisplayAndSpeech() {
         launch("--reset-reader-settings")
-        tap(control("tile.display"))
+        tap(control("tile.more"))
+        let curl = app.segmentedControls.buttons["仿真"].firstMatch
+        let fullScreen = app.switches[prefix + "fullScreen"]
+        let swipeUpToExit = app.switches[prefix + "swipeUpToExit"]
+        XCTAssertTrue(curl.waitForExistence(timeout: 8))
+        XCTAssertTrue(fullScreen.isHittable, "更多设置 must open on 主题")
+        XCTAssertFalse(app.buttons["reader.regexHighlight.done"].exists)
+        XCTAssertTrue(swipeUpToExit.exists)
+
+        tap(curl)
+        XCTAssertTrue(app.staticTexts[prefix + "turn.hint"].label.contains("卷曲"))
+        XCTAssertEqual(fullScreen.value as? String, "0")
+        tap(fullScreen)
+        XCTAssertEqual(fullScreen.value as? String, "1")
+        XCTAssertTrue(app.staticTexts[prefix + "fullScreen.hint"].label.contains("左右两侧"))
+        capture("reader-more-theme")
+
+        tap(app.segmentedControls.buttons["显示"].firstMatch)
         let statusBar = app.switches["reader.display.statusBar"]
         XCTAssertTrue(statusBar.waitForExistence(timeout: 6))
-        XCTAssertNotNil(statusBar.value as? String)
         tap(statusBar)
-        let simplified = app.switches["reader.display.simplified"]
-        tap(simplified)
-        let themes = app.segmentedControls.buttons["主题"].firstMatch
-        XCTAssertTrue(themes.waitForExistence(timeout: 4))
-        themes.tap()
-        XCTAssertTrue(app.switches["reader.settings.fullScreen"].waitForExistence(timeout: 4))
-        app.segmentedControls.buttons["显示"].firstMatch.tap()
+        tap(app.switches["reader.display.simplified"])
+        tap(app.segmentedControls.buttons["朗读"].firstMatch)
+        XCTAssertTrue(app.staticTexts["reader-settings-fixture.speech"].waitForExistence(timeout: 4))
+        tap(app.buttons[prefix + "done"])
+        expectState(["page=1", "turn=1", "status=true", "simplified=true"])
+
+        tap(control("tile.display"))
+        XCTAssertTrue(statusBar.waitForExistence(timeout: 6))
         XCTAssertEqual(statusBar.value as? String, "1")
-        let rules = app.buttons["reader.display.regex"]
-        for _ in 0..<3 where !rules.isHittable { app.swipeUp() }
-        tap(rules)
+        XCTAssertFalse(fullScreen.isHittable)
+    }
+
+    func testHighlightDirectlyOpensRegexAndPersistsSwitches() {
+        launch("--reset-reader-settings")
         let enabled = app.switches["reader.regexHighlight.enabled"]
-        let rulesDone = app.buttons["reader.regexHighlight.done"]
-        XCTAssertTrue(rulesDone.waitForExistence(timeout: 8))
-        let ready = NSPredicate { element, _ in
-            (element as? XCUIElement)?.isHittable == true
-        }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: enabled)], timeout: 8), .completed)
+        let done = app.buttons["reader.regexHighlight.done"]
+        let builtin = app.switches["reader.regexHighlight.rule.builtin.doubleCurly.toggle"]
+        tap(control("tile.highlight"))
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.navigationBars["正则高亮"].exists)
+        XCTAssertFalse(app.segmentedControls[prefix + "tabs"].exists)
         XCTAssertEqual(enabled.value as? String, "0")
         tap(enabled)
         XCTAssertEqual(enabled.value as? String, "1")
-        tap(rulesDone)
-        let enabledSummary = NSPredicate { element, _ in
-            (element as? XCUIElement)?.label.contains("5 条启用") == true
-        }
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabledSummary, object: rules)], timeout: 8), .completed)
-        tap(control("done"))
-        expectState(["status=true", "simplified=true"])
+        XCTAssertEqual(builtin.value as? String, "1")
+        tap(builtin)
+        XCTAssertEqual(builtin.value as? String, "0")
+        tap(done)
+
+        tap(control("tile.highlight"))
+        XCTAssertTrue(done.waitForExistence(timeout: 8))
+        XCTAssertEqual(enabled.value as? String, "1")
+        XCTAssertEqual(builtin.value as? String, "0")
+        let addRule = app.buttons["reader.regexHighlight.add"]
+        for _ in 0..<5 where !addRule.isHittable { app.swipeUp() }
+        XCTAssertTrue(app.descendants(matching: .any)["reader.regexHighlight.empty"].exists)
+        capture("reader-highlight-rules")
+        tap(addRule)
+        XCTAssertTrue(app.buttons["reader.regexHighlight.editor.save"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.textFields["reader.regexHighlight.editor.name"].exists)
+    }
+
+    private func capture(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
     }
 
     override func setUp() {

@@ -3,6 +3,7 @@ import UIKit
 
 /// Reuses the current reader's controller. This view supplies sections to the parent Form.
 struct ReaderSpeechSettings: View {
+    @ObservedObject var settings: ReadSettings
     @ObservedObject var aloud: ReaderAloudController
     @ObservedObject private var engines = SpeakEngineModel.shared
     let openVoices: () -> Void
@@ -100,10 +101,39 @@ struct ReaderSpeechSettings: View {
     }
 
     private var colorSection: some View {
-        Section("朗读高亮") {
+        Section {
+            Picker("高亮样式", selection: settings.liveBinding(\.highlightStyle)) {
+                ForEach(ReaderHighlightPreset.allCases) { preset in
+                    Text(preset.title).tag(preset.rawValue)
+                }
+            }
+            .accessibilityIdentifier("reader.settings.highlight")
             colorRow("浅色模式高亮色", mode: .light, value: $light)
             colorRow("深色模式高亮色", mode: .dark, value: $dark)
+            if !light.isEmpty || !dark.isEmpty {
+                Button("恢复预设高亮色") { light = ""; dark = "" }
+            }
+            highlightPreview
+        } header: {
+            Text("朗读高亮")
+        } footer: {
+            Text("开启高亮时，自选颜色优先于预设。关闭高亮只停止着色，不影响朗读。")
         }
+    }
+
+    private var highlightPreview: some View {
+        let paper = settings.currentPaper
+        let highlight = ReaderAloudHighlightStyle.color(forBackground: UIColor(paper.bg),
+                                                        legacyOverride: settings.runningHighlightColor)
+        return Text("正在朗读的句子")
+            .appFont(.body)
+            .padding(4)
+            .foregroundStyle(paper.fg)
+            .background(Color(uiColor: highlight), in: RoundedRectangle(cornerRadius: 5))
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(paper.bg, in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityIdentifier("reader.settings.highlight.preview")
     }
 
     private func colorRow(_ title: String, mode: ReaderAloudHighlightStyle.Mode, value: Binding<String>) -> some View {

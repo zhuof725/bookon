@@ -57,8 +57,9 @@ enum ReaderAloudHighlightStyle {
         }
     }
 
-    /// 纸色决定使用浅色/深色色板，不依赖系统外观。没有自选色时保留旧预设（含关闭）。
+    /// 纸色决定深浅色板；关闭高亮优先于自选色，其余预设用于无自选色时。
     static func color(forBackground background: UIColor, legacyOverride: UIColor? = nil) -> UIColor {
+        if legacyOverride?.cgColor.alpha == 0 { return .clear }
         let mode = mode(forBackground: background)
         return mode.customColor ?? legacyOverride ?? mode.defaultTint.withAlphaComponent(mode.tintOpacity)
     }

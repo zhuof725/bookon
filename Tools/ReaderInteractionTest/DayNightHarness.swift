@@ -91,6 +91,7 @@ struct ReaderSettingsHarnessView: View {
             "readerBackgroundMode", "readerCustomBackgroundHex", "readerBackgroundImageID", "reader.imageCurlDefault.v1",
             "pageMode", "pageTurnStyle", "reader.runningHeader.v1", "reader.runningFooter.v1", "reader.aloud.highlight.v1",
             "reader.screen.keepAwake", "reader.screen.showStatusBar", "reader.interface.followThemeFont",
+            "reader.gestures.fullScreenPageTurn", "reader.gestures.swipeUpExit",
             "reader.text.simplified", "reader.furniture.layout", "reader.furniture.useCustomFont",
             "reader.text.indent", "reader.text.tracking", "reader.text.weight", "reader.text.center",
             "reader.text.blankLines", "reader.text.underline", "reader.text.inkHex", "reader.regexHighlight.v1"
@@ -145,37 +146,19 @@ struct ReaderSettingsHarnessView: View {
                 }
             }
             .sheet(item: $form) { route in
-                if route.destination == .preferences || route.destination == .display {
-                    ReaderPreferencesSheet(settings: settings, initialTab: route.destination == .display ? .display : .theme) {
-                        Section("测试占位") { Text("朗读使用 App 播放控制器") }
+                ReaderSettingsSheet(settings: settings, destination: route.destination) {
+                    Section("测试朗读") {
+                        Text("朗读使用 App 播放控制器")
+                            .accessibilityIdentifier("reader-settings-fixture.speech")
                     }
-                } else {
-                    formPage(route)
                 }
             }
             .environment(\.colorScheme, systemMode == .day ? .light : .dark)
             .onChange(of: systemMode, initial: true) { _, mode in settings.syncSystemAppearance(mode) }
         }
 
-        private func formPage(_ route: FormRoute) -> some View {
-                NavigationStack {
-                    ReaderSettingsForm(settings: settings, destination: route.destination)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("完成") { form = nil }
-                                    .accessibilityIdentifier("reader-settings-fixture.done")
-                            }
-                        }
-                }
-        }
-
         private func open(_ destination: ReaderSettingsDestination) {
-            switch destination {
-            case .display, .spacing, .highlight, .furniture, .more, .preferences:
-                form = FormRoute(destination: destination)
-            case .speech, .bubbles, .title, .fonts:
-                break // These destinations have separate fixtures/services.
-            }
+            form = FormRoute(destination: destination)
         }
 
         private var stateText: String {

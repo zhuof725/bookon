@@ -21,26 +21,6 @@ struct ReaderSettingsForm: View {
                 ReaderAppearanceControls(settings: settings)
             case .spacing:
                 ReaderSpacingSettings(settings: settings)
-            case .highlight:
-                Section {
-                    Picker("朗读高亮", selection: settings.liveBinding(\.highlightStyle)) {
-                        ForEach(ReaderHighlightPreset.allCases) { Text($0.title).tag($0.rawValue) }
-                    }
-                    .accessibilityIdentifier("reader.settings.highlight")
-                    let paper = settings.currentPaper
-                    let highlight = ReaderAloudHighlightStyle.color(forBackground: UIColor(paper.bg), legacyOverride: settings.runningHighlightColor)
-                    Text("正在朗读的句子")
-                        .appFont(.body)
-                        .padding(4)
-                        .foregroundStyle(paper.fg)
-                        .background(Color(uiColor: highlight), in: RoundedRectangle(cornerRadius: 5))
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(paper.bg, in: RoundedRectangle(cornerRadius: 8))
-                        .accessibilityIdentifier("reader.settings.highlight.preview")
-                } footer: {
-                    Text("仅影响朗读跟随时的正文高亮。关闭后仍可正常朗读。")
-                }
             case .furniture:
                 if let onEditFurniture {
                     Section {
@@ -64,9 +44,7 @@ struct ReaderSettingsForm: View {
                 } footer: {
                     Text("页眉显示书名。页脚在翻页模式显示章节和页码，在上下滚动模式显示章名和章节序号。不会隐藏正文里的章节标题。")
                 }
-            case .more:
-                ReaderTypographyControls(settings: settings, scope: .comments)
-            case .speech, .bubbles, .title, .fonts, .preferences:
+            case .highlight, .more, .speech, .bubbles, .title, .fonts, .preferences:
                 EmptyView() // These destinations have dedicated screens.
             }
         }

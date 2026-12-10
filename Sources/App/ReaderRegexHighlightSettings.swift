@@ -5,6 +5,8 @@ import UIKit
 struct ReaderRegexHighlightSettings: View {
     @ObservedObject var preferences: ReaderRegexHighlightPreferences
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @ThemePalette private var palette
     @State private var editMode: EditMode = .inactive
     @State private var editor: EditorRequest?
 
@@ -16,12 +18,14 @@ struct ReaderRegexHighlightSettings: View {
         NavigationStack {
             List {
                 globalSection
-                summarySection
                 builtinSection
                 customSection
             }
             .listStyle(.insetGrouped)
             .listSectionSpacing(20)
+            .scrollContentBackground(.hidden)
+            .background { AppThemeCanvas().ignoresSafeArea() }
+            .foregroundStyle(palette.primary)
             .environment(\.editMode, $editMode)
             .navigationTitle("正则高亮")
             .navigationBarTitleDisplayMode(.inline)
@@ -54,11 +58,13 @@ struct ReaderRegexHighlightSettings: View {
                 if count == 0 { editMode = .inactive }
             }
         }
-        .tint(Color.primary)
+        .tint(palette.accent)
         .sheet(item: $editor) { request in
             RegexHighlightRuleEditor(preferences: preferences, request: request)
         }
     }
+
+    private var cardBackground: Color { palette.primary.opacity(scheme == .dark ? 0.09 : 0.035) }
 
     private var globalSection: some View {
         Section {
@@ -67,61 +73,29 @@ struct ReaderRegexHighlightSettings: View {
             }))
             .appFont(.headline)
             .accessibilityIdentifier("reader.regexHighlight.enabled")
+            .listRowBackground(cardBackground)
+        } footer: {
             Text(preferences.isEnabled
-                 ? "当前已开启，启用的规则会为阅读页中的匹配文字着色。"
-                 : "当前已关闭，下面的规则只做配置，不会参与阅读页匹配。")
-                .font(.subheadline)
-                .listRowSeparator(.hidden)
+                 ? "启用的规则会为正文中的匹配文字着色。"
+                 : "总开关已关闭；仍可管理规则，不改变正文颜色。")
+                .appFont(.footnote)
+                .foregroundStyle(palette.secondary)
         }
-    }
-
-    private var summarySection: some View {
-        Section {
-            VStack(alignment: .leading, spacing: 12) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        summaryCount(preferences.enabledCount, "已启用")
-                        Divider()
-                        summaryCount(preferences.builtinRules.count, "内置")
-                        Divider()
-                        summaryCount(preferences.customRules.count, "自定义")
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 8) {
-                        summaryCount(preferences.enabledCount, "已启用")
-                        summaryCount(preferences.builtinRules.count, "内置")
-                        summaryCount(preferences.customRules.count, "自定义")
-                    }
-                }
-                Text("常用引号已经内置。平时只需要开关或改颜色；要做特殊高亮时，再新增自定义规则。")
-                    .font(.subheadline)
-                Text(preferences.isEnabled ? "全局开关已开启" : "全局开关关闭中")
-                    .font(.subheadline)
-                    .foregroundStyle(preferences.isEnabled ? Color.secondary : Color.orange)
-            }
-            .padding(.vertical, 10)
-        }
-    }
-
-    private func summaryCount(_ count: Int, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(count, format: .number).font(.title3.weight(.semibold)).monospacedDigit()
-            Text(label).font(.subheadline).fixedSize()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     private var builtinSection: some View {
         Section {
             ForEach(preferences.builtinRules) { rule in
-                ruleRow(rule).listRowSeparator(.hidden)
+                ruleRow(rule)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(cardBackground)
             }
         } header: {
             sectionTitle("内置规则")
         } footer: {
             Text("内置规则不能删除。需要改匹配方式时，直接复制一条为自定义规则再改。")
                 .appFont(.footnote)
+                .foregroundStyle(palette.secondary)
         }
     }
 
@@ -134,21 +108,25 @@ struct ReaderRegexHighlightSettings: View {
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                     Text("还没有自定义规则").font(.headline)
-                    Text("常用的引号规则已经内置。只有在你想做特殊匹配时，再新增自定义规则就行。")
+                    Text("常用的引号规则已经内置。\n只有在你想做特殊匹配时，\n再新增自定义规则就行。")
                         .font(.body)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: 260)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 280)
                 }
-                .frame(maxWidth: .infinity, minHeight: 218)
+                .frame(maxWidth: .infinity, minHeight: 230)
                 .padding(.vertical, 12)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("reader.regexHighlight.empty")
+                .listRowBackground(cardBackground)
                 .listRowSeparator(.hidden)
             } else {
                 ForEach(preferences.customRules) { rule in
-                    if editMode.isEditing {
-                        ruleLabel(rule).listRowSeparator(.hidden)
-                    } else {
-                        ruleRow(rule).listRowSeparator(.hidden)
+                    Group {
+                        if editMode.isEditing { ruleLabel(rule) } else { ruleRow(rule) }
                     }
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(cardBackground)
                 }
                 .onMove { indices, target in preferences.moveCustomRules(from: indices, to: target) }
                 .onDelete { indices in preferences.deleteCustomRules(at: indices) }
@@ -156,10 +134,13 @@ struct ReaderRegexHighlightSettings: View {
             Button { addRule() } label: {
                 Label("添加自定义规则", systemImage: "plus.circle.fill")
                     .appFont(.body)
-                    .frame(maxWidth: .infinity, minHeight: 35, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .disabled(!preferences.canAddCustomRule)
             .accessibilityIdentifier("reader.regexHighlight.add")
+            .listRowSeparator(.hidden)
+            .listRowBackground(cardBackground)
         } header: {
             sectionTitle("自定义规则")
         } footer: {
@@ -203,6 +184,7 @@ struct ReaderRegexHighlightSettings: View {
                 preferences.setRuleEnabled($0, id: rule.id)
             }))
             .labelsHidden()
+            .fixedSize()
             .accessibilityIdentifier("reader.regexHighlight.rule.\(rule.id).toggle")
 
             Button {

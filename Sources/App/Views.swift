@@ -600,26 +600,11 @@ struct ReaderView: View {
         }
     }
 
-    @ViewBuilder private func readerSettingsSheet(_ destination: ReaderSettingsDestination) -> some View {
-        switch destination {
-        case .preferences, .display, .speech:
-            let initial: ReaderPreferencesTab = destination == .display ? .display : destination == .speech ? .speech : .theme
-            ReaderPreferencesSheet(settings: settings, initialTab: initial, onEditFurniture: startFurnitureEditing) {
-                ReaderSpeechSettings(aloud: aloud, openVoices: { showReaderVoices = true }, stopSourceAudio: stopReaderSourceTone)
-                    .sheet(isPresented: $showReaderVoices) { readerVoices }
-            }
-        default:
-            NavigationStack {
-                readerSettingsPage(destination)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("完成") { settingsDestination = nil }
-                                .accessibilityIdentifier("reader.settings.done")
-                        }
-                    }
-            }
-            .readerInterfaceFont(settings.interfaceUsesThemeFont)
-            .presentationDragIndicator(.visible)
+    private func readerSettingsSheet(_ destination: ReaderSettingsDestination) -> some View {
+        ReaderSettingsSheet(settings: settings, destination: destination, onEditFurniture: startFurnitureEditing) {
+            ReaderSpeechSettings(settings: settings, aloud: aloud, openVoices: { showReaderVoices = true },
+                                 stopSourceAudio: stopReaderSourceTone)
+                .sheet(isPresented: $showReaderVoices) { readerVoices }
         }
     }
 
@@ -635,15 +620,6 @@ struct ReaderView: View {
         SourceToneAudio.deactivate(bookUrl: book.bookUrl)
         BookKindStore.save(.text, bookUrl: book.bookUrl)
         forceAudioPlayer = false
-    }
-
-    @ViewBuilder private func readerSettingsPage(_ destination: ReaderSettingsDestination) -> some View {
-        switch destination {
-        case .bubbles: BubbleStyleSettingsView(showsOwnDone: false)
-        case .title: ChapterTitleStyleEditor(settings: settings, showsOwnDone: false)
-        case .fonts: FontManagerView()
-        default: ReaderSettingsForm(settings: settings, destination: destination, onEditFurniture: startFurnitureEditing)
-        }
     }
 
     private func startFurnitureEditing() {

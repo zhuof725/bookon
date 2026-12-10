@@ -23,6 +23,7 @@ struct ReaderThemeSettings: View {
     @ThemePalette private var palette
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .title3) private var swatchMinimum: CGFloat = 48
 
     @State private var presets: [ReaderThemePreset] = []
     @State private var photoItem: PhotosPickerItem?
@@ -42,6 +43,8 @@ struct ReaderThemeSettings: View {
     var body: some View {
         turnStyleSection
         turnGestureSection
+        themeSection(for: .day, title: "浅色主题")
+        themeSection(for: .night, title: "深色主题")
         paperSection
         textColorSection
         fontSection
@@ -103,52 +106,93 @@ struct ReaderThemeSettings: View {
         }
     }
 
-    // MARK: 翻页方式
+    // MARK: 翻页模式与手势
 
     private var turnStyleSection: some View {
         Section {
-            Picker("翻页方式", selection: turnSelection) {
-                Text("仿真").tag(PageTurnStyle.curl.rawValue)
-                Text("滑动").tag(PageTurnStyle.slide.rawValue)
-                Text("平移").tag(PageTurnStyle.translation.rawValue)
-                Text("无动画").tag(PageTurnStyle.instant.rawValue)
-                Text("上下滚动").tag(ReaderThemeSettings.verticalTag)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    turnPicker.pickerStyle(.menu)
+                } else {
+                    turnPicker.pickerStyle(.segmented)
+                }
             }
-            .pickerStyle(.segmented)
             .accessibilityIdentifier("reader.settings.turn")
+
+            Text(turnStyleHint)
+                .appFont(.footnote)
+                .foregroundStyle(palette.secondary)
+                .accessibilityIdentifier("reader.settings.turn.hint")
+
+            Toggle("全屏翻页", isOn: settings.liveBinding(\.fullScreenPageTurn))
+                .accessibilityIdentifier("reader.settings.fullScreen")
+
+            Text(fullScreenTurnHint)
+                .appFont(.footnote)
+                .foregroundStyle(palette.secondary)
+                .accessibilityIdentifier("reader.settings.fullScreen.hint")
         } header: {
-            Text("翻页方式")
-        } footer: {
-            Text("仿真模拟真实卷页；「上下滚动」不分页，其余为横向翻页。")
+            sectionHeading("翻页模式")
         }
+    }
+
+    private var turnPicker: some View {
+        Picker("翻页模式", selection: turnSelection) {
+            ForEach(PageTurnStyle.allCases, id: \.rawValue) { style in
+                Text(style.title).tag(style.rawValue)
+            }
+            Text("上下滚动").tag(Self.verticalTag)
+        }
+    }
+
+    private var horizontalTurnStyle: PageTurnStyle {
+        PageTurnStyle(rawValue: settings.pageTurnStyle) ?? .slide
     }
 
     /// 横向翻页统一走 PageTurnStyle，上下滚动是 pageMode == 0。
     private var turnSelection: Binding<Int> {
         Binding(get: {
-            settings.pageMode == 0 ? ReaderThemeSettings.verticalTag : settings.pageTurnStyle
+            settings.pageMode == 0 ? Self.verticalTag : horizontalTurnStyle.rawValue
         }, set: { tag in
-            settings.setTurnStyle(tag == ReaderThemeSettings.verticalTag ? nil : PageTurnStyle(rawValue: tag))
+            settings.setTurnStyle(tag == Self.verticalTag ? nil : PageTurnStyle(rawValue: tag))
         })
     }
 
     static let verticalTag = 99
 
-    // MARK: 全屏与手势
-
-    @ViewBuilder private var turnGestureSection: some View {
-        Section {
-            Toggle("全屏翻页", isOn: settings.liveBinding(\.fullScreenPageTurn))
-                .accessibilityIdentifier("reader.settings.fullScreen")
-        } header: { Text("翻页操作") } footer: {
-            Text("横向翻页时，点两侧都会前往下一页；中间仍打开菜单。向右滑可以上一页。")
+    private var turnStyleHint: String {
+        guard settings.pageMode != 0 else { return "上下滑动连续阅读，不按页切换。" }
+        switch horizontalTurnStyle {
+        case .curl: return "模拟真实翻书效果，页面卷曲翻转。"
+        case .slide: return "以滑动覆盖效果切换相邻页。"
+        case .translation: return "当前页和相邻页一起横向移动。"
+        case .instant: return "直接切换页面，不播放动画。"
         }
+    }
+
+    private var fullScreenTurnHint: String {
+        guard settings.pageMode != 0 else { return "只在横向翻页模式下生效。" }
+        return settings.fullScreenPageTurn
+            ? "点击左右两侧均翻到下一页，中间仍打开菜单。"
+            : "点击左侧上一页、右侧下一页，中间打开菜单。"
+    }
+
+    private var turnGestureSection: some View {
         Section {
             Toggle("上滑退出阅读", isOn: settings.liveBinding(\.swipeUpToExit))
                 .accessibilityIdentifier("reader.settings.swipeUpToExit")
-        } header: { Text("手势") } footer: {
-            Text("横向翻页模式下，从正文向上滑可退出；上下滚动模式保留正文滚动手势。")
+        } header: {
+            sectionHeading("手势")
+        } footer: {
+            Text("横向翻页时可从正文上滑退出；上下滚动时保留正文滚动手势。")
         }
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title)
+            .appFont(.headline)
+            .foregroundStyle(palette.primary)
+            .textCase(nil)
     }
 
     // MARK: 背景与主题
@@ -165,10 +209,7 @@ struct ReaderThemeSettings: View {
 
             backgroundPreview
 
-            if settings.backgroundMode == 0 {
-                swatchGrid(for: .day)
-                swatchGrid(for: .night)
-            } else {
+            if settings.backgroundMode != 0 {
                 ColorPicker("背景颜色", selection: paperColorBinding, supportsOpacity: false)
                     .accessibilityIdentifier("reader.background.color")
                 if settings.backgroundMode == 2 {
@@ -251,55 +292,46 @@ struct ReaderThemeSettings: View {
         .accessibilityIdentifier("reader.background.preview")
     }
 
-    /// 日间与夜间各一排色板；按显示宽度自适应列数，大字号时自动两列。
-    private func swatchGrid(for mode: ReaderDayNightMode) -> some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: AppLayout.gapS),
-                            count: typeSize.isAccessibilitySize ? 2 : 4)
-        return VStack(alignment: .leading, spacing: AppLayout.gapS) {
-            Label(mode.title, systemImage: mode.symbol)
-                .appFont(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            LazyVGrid(columns: columns, spacing: AppLayout.gapS) {
+    private func themeSection(for mode: ReaderDayNightMode, title: String) -> some View {
+        let selectedIndex = settings.selectedTheme(for: mode)
+        let columns = [GridItem(.adaptive(minimum: swatchMinimum, maximum: swatchMinimum + AppLayout.gapS),
+                                spacing: AppLayout.gapL, alignment: .top)]
+        return Section {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: AppLayout.gapM) {
                 ForEach(mode.themeIndices, id: \.self) { index in
-                    themeSwatch(index, mode: mode)
+                    themeSwatch(index, mode: mode, selected: selectedIndex == index)
                 }
             }
+            .padding(.vertical, AppLayout.gapM)
+        } header: {
+            sectionHeading(title)
         }
-        .padding(.vertical, 4)
     }
 
-    private func themeSwatch(_ index: Int, mode: ReaderDayNightMode) -> some View {
+    private func themeSwatch(_ index: Int, mode: ReaderDayNightMode, selected: Bool) -> some View {
         let paper = ReadSettings.themes[index]
-        let selected = settings.selectedTheme(for: mode) == index
         let shape = RoundedRectangle(cornerRadius: AppLayout.radiusControl, style: .continuous)
         return Button {
             settings.selectQuickTheme(index, for: mode)
         } label: {
             VStack(spacing: AppLayout.gapXS) {
-                Text("文")
-                    .appFont(.title3)
-                    .foregroundStyle(paper.fg)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(paper.bg, in: shape)
+                shape.fill(paper.bg)
+                    .aspectRatio(1, contentMode: .fit)
                     .overlay {
-                        shape.strokeBorder(selected ? accent : Color.secondary.opacity(0.25),
+                        Text("文").appFont(.title3).foregroundStyle(paper.fg)
+                    }
+                    .overlay {
+                        shape.strokeBorder(selected ? paper.fg : palette.border,
                                            lineWidth: selected ? 2 : AppLayout.hairline)
                     }
-                    .overlay(alignment: .topTrailing) {
-                        if selected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(.white, accent)
-                                .padding(4)
-                                .accessibilityHidden(true)
-                        }
-                    }
+                    .accessibilityHidden(true)
                 Text(paper.name)
-                    .appFont(.caption2)
-                    .foregroundStyle(selected ? accent : Color.secondary)
-                    .lineLimit(1)
+                    .appFont(.caption)
+                    .foregroundStyle(selected ? palette.primary : palette.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .contentShape(shape)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(mode.title)背景\(paper.name)")

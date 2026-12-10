@@ -10,13 +10,89 @@ enum ReaderPreferencesTab: String, CaseIterable, Identifiable {
     }
 }
 
-struct ReaderPreferencesSheet<Speech: View>: View {
+/// The live reader and the interaction harness present the same destination.
+struct ReaderSettingsSheet<Speech: View>: View {
+    @ObservedObject var settings: ReadSettings
+    let destination: ReaderSettingsDestination
+    let onEditFurniture: (() -> Void)?
+    let speech: () -> Speech
+
+    init(settings: ReadSettings, destination: ReaderSettingsDestination, onEditFurniture: (() -> Void)? = nil,
+         @ViewBuilder speech: @escaping () -> Speech) {
+        self.settings = settings
+        self.destination = destination
+        self.onEditFurniture = onEditFurniture
+        self.speech = speech
+    }
+
+    var body: some View {
+        switch destination {
+        case .highlight:
+            ReaderRegexHighlightSheet(settings: settings)
+        case .more, .preferences, .display, .speech:
+            ReaderPreferencesSheet(settings: settings, initialTab: initialTab, onEditFurniture: onEditFurniture) {
+                speech()
+            }
+        case .spacing, .bubbles, .title, .furniture, .fonts:
+            ReaderSettingsSubpage(settings: settings, destination: destination, onEditFurniture: onEditFurniture)
+        }
+    }
+
+    private var initialTab: ReaderPreferencesTab {
+        switch destination {
+        case .display: .display
+        case .speech: .speech
+        default: .theme
+        }
+    }
+}
+
+private struct ReaderSettingsSubpage: View {
+    @ObservedObject var settings: ReadSettings
+    let destination: ReaderSettingsDestination
+    let onEditFurniture: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            page.toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                        .accessibilityIdentifier("reader.settings.done")
+                }
+            }
+        }
+        .readerInterfaceFont(settings.interfaceUsesThemeFont)
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder private var page: some View {
+        switch destination {
+        case .bubbles: BubbleStyleSettingsView(showsOwnDone: false)
+        case .title: ChapterTitleStyleEditor(settings: settings, showsOwnDone: false)
+        case .fonts: FontManagerView()
+        default: ReaderSettingsForm(settings: settings, destination: destination, onEditFurniture: onEditFurniture)
+        }
+    }
+}
+
+private struct ReaderRegexHighlightSheet: View {
+    @ObservedObject var settings: ReadSettings
+
+    var body: some View {
+        ReaderRegexHighlightSettings(preferences: .shared)
+            .readerInterfaceFont(settings.interfaceUsesThemeFont)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.hidden)
+    }
+}
+
+private struct ReaderPreferencesSheet<Speech: View>: View {
     @ObservedObject var settings: ReadSettings
     let onEditFurniture: (() -> Void)?
     @ViewBuilder let speech: () -> Speech
     @State private var tab: ReaderPreferencesTab
     @State private var route: ReaderSettingsDestination?
-    @State private var presentsRegexRules = false
     @Environment(\.dismiss) private var dismiss
     @ThemePalette private var palette
 
@@ -33,7 +109,7 @@ struct ReaderPreferencesSheet<Speech: View>: View {
             Form {
                 switch tab {
                 case .theme: ReaderThemeSettings(settings: settings, onOpen: { route = $0 })
-                case .display: ReaderDisplaySettings(settings: settings, onOpenRegexRules: { presentsRegexRules = true })
+                case .display: ReaderDisplaySettings(settings: settings)
                 case .speech: speech()
                 }
             }
@@ -45,22 +121,19 @@ struct ReaderPreferencesSheet<Speech: View>: View {
             .toolbar {
                 ToolbarItem(placement: .principal) { tabs }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }.accessibilityIdentifier("reader.settings.done")
+                    Button("完成") { dismiss() }
+                        .fontWeight(.semibold)
+                        .accessibilityIdentifier("reader.settings.done")
                 }
             }
             .navigationDestination(item: $route) { target in
                 ReaderSettingsForm(settings: settings, destination: target, onEditFurniture: onEditFurniture)
             }
         }
+        .tint(palette.accent)
         .readerInterfaceFont(settings.interfaceUsesThemeFont)
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
-        .sheet(isPresented: $presentsRegexRules) {
-            ReaderRegexHighlightSettings(preferences: .shared)
-                .readerInterfaceFont(settings.interfaceUsesThemeFont)
-                .presentationDetents([.large])
-                .presentationDragIndicator(.hidden)
-        }
         .accessibilityIdentifier("reader.preferences")
     }
 
@@ -76,7 +149,6 @@ struct ReaderPreferencesSheet<Speech: View>: View {
 
 struct ReaderDisplaySettings: View {
     @ObservedObject var settings: ReadSettings
-    let onOpenRegexRules: () -> Void
 
     var body: some View {
         Section("屏幕设置") {
@@ -105,28 +177,7 @@ struct ReaderDisplaySettings: View {
         } footer: {
             Text("影响阅读菜单、目录、设置和搜索，不改变正文字体。")
         }
-        ReaderRegexHighlightEntry(onOpen: onOpenRegexRules)
-    }
-}
-
-private struct ReaderRegexHighlightEntry: View {
-    @ObservedObject private var rules = ReaderRegexHighlightPreferences.shared
-    let onOpen: () -> Void
-
-    var body: some View {
-        Section("正则高亮") {
-            Button(action: onOpen) {
-                LabeledContent {
-                    HStack(spacing: 8) {
-                        Text(rules.isEnabled ? "\(rules.enabledCount) 条启用" : "已关闭")
-                        Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
-                    }
-                    .foregroundStyle(.secondary)
-                } label: { Text("高亮规则") }
-            }
-            .foregroundStyle(.primary)
-            .accessibilityIdentifier("reader.display.regex")
-        }
+        ReaderTypographyControls(settings: settings, scope: .comments)
     }
 }
 
