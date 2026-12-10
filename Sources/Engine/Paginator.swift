@@ -34,6 +34,7 @@ struct BookPage: Equatable {
     var zhLayout: Bool = false
     /// 等长度排版副本：跨页后沿用整段识别的开闭引号；blocks 仍是原文。
     var displayParagraphs: [Int: String] = [:]
+    var regexHighlights: [Int: [ReaderRegexHighlightRun]] = [:]
     /// True only when a near-full page fills its body region through small
     /// row-gap distribution. Never an instruction to move the first row down.
     /// Sparse/single-row pages stay top aligned with natural bottom whitespace.

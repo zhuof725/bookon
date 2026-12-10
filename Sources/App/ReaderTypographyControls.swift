@@ -254,25 +254,27 @@ struct ReaderLayoutControl: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     var usesHeightMultiplier: Bool = false
+    var step: Double = 1
+    var displayValue: ((Double) -> String)? = nil
 
     var body: some View {
         VStack(spacing: 4) {
             HStack {
                 Text(title)
                 Spacer()
-                Text(usesHeightMultiplier ? String(format: "%.1f 倍", value / 10) : "\(Int(value)) pt")
+                Text(displayValue?(value) ?? (usesHeightMultiplier ? String(format: "%.1f 倍", value / 10) : "\(Int(value)) pt"))
                     .monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityIdentifier("layout-value-" + identifier)
             }
             HStack(spacing: 8) {
-                Button { value = min(range.upperBound, max(range.lowerBound, value - 1)) } label: {
+                Button { value = min(range.upperBound, max(range.lowerBound, value - step)) } label: {
                     Image(systemName: "minus.circle").frame(width: 44, height: 36)
                 }
                 .buttonStyle(.borderless).disabled(value <= range.lowerBound)
                 .accessibilityLabel("减小" + title).accessibilityIdentifier("layout-minus-" + identifier)
-                Slider(value: $value, in: range, step: 1)
+                Slider(value: $value, in: range, step: step)
                     .accessibilityLabel(title).accessibilityIdentifier("layout-slider-" + identifier)
-                Button { value = min(range.upperBound, max(range.lowerBound, value + 1)) } label: {
+                Button { value = min(range.upperBound, max(range.lowerBound, value + step)) } label: {
                     Image(systemName: "plus.circle").frame(width: 44, height: 36)
                 }
                 .buttonStyle(.borderless).disabled(value >= range.upperBound)

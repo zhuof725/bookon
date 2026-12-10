@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// 首页格子对应真实设置页，不保留只用于装饰的入口。
-enum ReaderSettingsDestination: String, CaseIterable, Identifiable {
-    case display, spacing, speech, highlight, bubbles, title, furniture, more, fonts
+enum ReaderSettingsDestination: String, CaseIterable, Identifiable, Hashable {
+    case display, spacing, speech, highlight, bubbles, title, furniture, more, fonts, preferences
 
     var id: String { rawValue }
     var title: String {
@@ -17,6 +17,7 @@ enum ReaderSettingsDestination: String, CaseIterable, Identifiable {
         case .furniture: "页眉页脚"
         case .more: "更多设置"
         case .fonts: "字体管理"
+        case .preferences: "完整阅读设置"
         }
     }
 
@@ -31,6 +32,7 @@ enum ReaderSettingsDestination: String, CaseIterable, Identifiable {
         case .furniture: "doc.text"
         case .more: "ellipsis.circle"
         case .fonts: "textformat"
+        case .preferences: "slider.horizontal.3"
         }
     }
 }
@@ -87,6 +89,18 @@ struct ReaderSettingsPanel: View {
             .padding(12)
             .background(tileBackground, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             tileGrid
+            Button { onOpen(.preferences) } label: {
+                HStack {
+                    Label("完整阅读设置", systemImage: "slider.horizontal.3")
+                        .appFont(.subheadline.weight(.medium))
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+                }
+                .padding(.horizontal, 12).frame(minHeight: 44)
+                .background(tileBackground, in: RoundedRectangle(cornerRadius: 14))
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("reader.settings.preferences")
         }
         .padding(14)
     }

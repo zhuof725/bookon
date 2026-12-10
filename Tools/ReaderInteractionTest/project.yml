@@ -31,6 +31,13 @@ targets:
       - path: ../../Sources/App/ReaderSettingsPanel.swift
       - path: ../../Sources/App/ReaderSettingsForm.swift
       - path: ../../Sources/App/ReaderSettingsBackdrop.swift
+      - path: ../../Sources/App/ReaderPreferencesSheet.swift
+      - path: ../../Sources/App/ReaderSpacingSettings.swift
+      - path: ../../Sources/App/ReaderThemeSettings.swift
+      - path: ../../Sources/App/ReaderThemeSnapshot.swift
+      - path: ../../Sources/App/ReaderRunningFurniture.swift
+      - path: ../../Sources/App/ReaderRegexHighlightSettings.swift
+      - path: ../../Sources/Engine/ReaderRegexHighlight.swift
       - path: ../../Sources/App/ThemeIconTransparency.swift
       - path: ../../Sources/App/SettingsGlassRow.swift
       - path: ../../Sources/App/LibraryNativeTabs.swift

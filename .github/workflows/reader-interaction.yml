@@ -6,7 +6,7 @@ on:
         description: Test scope
         type: choice
         default: smoke
-        options: [aloud-highlight, live-appearance, shelf-list, appearance-fixes, settings-glass, ai-service, native-tabs-glass, cache-management, search-history, reader-toc, cover-persistence, app-font, app-appearance, stats, smoke, continuity, scroll, typography, day-night, bottom-bubble, audit, natural, pageflow, native, paper, chrome, shelf, detail, toc-rules, body-rules, body-only, font-management, font-import, appearance, theme, custom-themes, theme-customization, theme-customization-focused, theme-tabs, theme-grid, navbar, full]
+        options: [reader-settings, aloud-highlight, live-appearance, shelf-list, appearance-fixes, settings-glass, ai-service, native-tabs-glass, cache-management, search-history, reader-toc, cover-persistence, app-font, app-appearance, stats, smoke, continuity, scroll, typography, day-night, bottom-bubble, audit, natural, pageflow, native, paper, chrome, shelf, detail, toc-rules, body-rules, body-only, font-management, font-import, appearance, theme, custom-themes, theme-customization, theme-customization-focused, theme-tabs, theme-grid, navbar, full]
   push:
     branches: [main]
     paths:
@@ -119,6 +119,7 @@ jobs:
           set -o pipefail
           ARGS=()
           case "$TEST_SUITE" in
+            reader-settings) ARGS=(-only-testing:ReaderInteractionTests/ReaderSettingsPanelTests -only-testing:ReaderInteractionTests/AloudHighlightTests) ;;
             aloud-highlight) ARGS=(-only-testing:ReaderInteractionTests/AloudHighlightTests) ;;
             live-appearance) ARGS=(-only-testing:ReaderInteractionTests/LiveAppearanceTests -only-testing:ReaderInteractionTests/SettingsGlassTests -only-testing:ReaderInteractionTests/TocRulesTests/testBuiltInListCannotOpen -only-testing:ReaderInteractionTests/NativeTabsGlassTests) ;;
             shelf-list) ARGS=(-only-testing:ReaderInteractionTests/ShelfTests/testReferenceListMetadataAndSelection -only-testing:ReaderInteractionTests/ShelfTests/testReferenceListDarkLarge320 -only-testing:ReaderInteractionTests/ShelfTests/testShelfAndMoreMenuScreenshots -only-testing:ReaderInteractionTests/ShelfTests/testImportAndSearchCallbacks -only-testing:ReaderInteractionTests/ShelfTests/testDockAndReaderPushHidesRootDock -only-testing:ReaderInteractionTests/ShelfTests/testPullToRefreshRunsOnce) ;;

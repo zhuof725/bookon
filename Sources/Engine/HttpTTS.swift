@@ -255,9 +255,34 @@ enum AloudTTSConfig {
     static let speedKey = "reader.aloud.speed.v1"
     static let timerKey = "reader.aloud.timer.v1"
     static let preloadKey = "reader.aloud.preload.v1"
-    static let earlyAdvanceKey = "reader.aloud.earlyAdvanceMs.v1"
+    static let readerInterfaceKey = "reader.aloud.readerInterface.v1"
+    static let mixAudioKey = "reader.aloud.mixAudio.v1"
+    // Keep the old value, but only remove confirmed silence rather than cutting speech.
+    static let tailTrimKey = "reader.aloud.earlyAdvanceMs.v1"
+    static let playerModeKey = "reader.aloud.player.mode.v1"
     static let preloadRange = 1...20
     static let defaultPreloadCount = 10
+    static let tailTrimRange = 0...2000
+    static let defaultSpeechRate = 5
+    // v = 倍速×10 − 5. Keep 3.1–5.0x legacy values until the user changes them.
+    static let storedSpeedRange = -4...45
+    static let settingsSpeedRange = -4...25
+
+    enum ReaderInterface: String, CaseIterable {
+        case player, text
+
+        var title: String { self == .text ? "文本模式" : "播放器模式" }
+    }
+
+    static var readerInterface: ReaderInterface {
+        let raw = UserDefaults.standard.string(forKey: readerInterfaceKey) ?? ""
+        return ReaderInterface(rawValue: raw) ?? .player
+    }
+
+    static var mixesWithOtherAudio: Bool {
+        get { UserDefaults.standard.bool(forKey: mixAudioKey) }
+        set { UserDefaults.standard.set(newValue, forKey: mixAudioKey) }
+    }
 
     static func clampedPreloadCount(_ value: Int) -> Int {
         min(max(value, preloadRange.lowerBound), preloadRange.upperBound)
@@ -278,16 +303,10 @@ enum AloudTTSConfig {
         set { UserDefaults.standard.set(clampedPreloadCount(newValue), forKey: preloadKey) }
     }
 
-    /// 片尾提前切换（毫秒）：在线音频剩余不足这个值时直接播下一段，0 = 关闭。
-    /// 系统语音没有音频文件，不参与该优化。
-    static var earlyAdvanceMilliseconds: Int {
-        get {
-            let value = UserDefaults.standard.integer(forKey: earlyAdvanceKey)
-            return min(max(value, 0), 2000)
-        }
-        set {
-            UserDefaults.standard.set(min(max(newValue, 0), 2000), forKey: earlyAdvanceKey)
-        }
+    /// 在线音频最多裁去多少毫秒的片尾静音，0 = 不分析、不裁剪。
+    static var tailTrimMilliseconds: Int {
+        let value = UserDefaults.standard.integer(forKey: tailTrimKey)
+        return min(max(value, tailTrimRange.lowerBound), tailTrimRange.upperBound)
     }
 
     /// 引擎选择：空 = 系统语音；数字字符串 = HttpTTS.id（与原版一致）。
@@ -305,23 +324,26 @@ enum AloudTTSConfig {
         selectedEngine?.displayName ?? "系统语音"
     }
 
-    /// 语速：原版 0–45，默认 5，界面显示 ((value + 5) / 10)。
+    static func clampedSpeechRate(_ value: Int) -> Int {
+        min(max(value, storedSpeedRange.lowerBound), storedSpeedRange.upperBound)
+    }
+
+    /// 旧整数存储不变：默认 5 = 1.0 倍，新增负数档位以支持 0.1–0.4 倍。
     static var speechRate: Int {
         get {
             let d = UserDefaults.standard
-            guard d.object(forKey: speedKey) != nil else { return 5 }
-            return min(max(d.integer(forKey: speedKey), 0), 45)
+            guard d.object(forKey: speedKey) != nil else { return defaultSpeechRate }
+            return clampedSpeechRate(d.integer(forKey: speedKey))
         }
-        set { UserDefaults.standard.set(newValue, forKey: speedKey) }
+        set { UserDefaults.standard.set(clampedSpeechRate(newValue), forKey: speedKey) }
     }
 
-    /// http 引擎用的 speakSpeed（原版 speechRatePlay + 5）。
-    static var httpSpeakSpeed: Int { speechRate + 5 }
+    /// HTTP 规则的 speakSpeed 仍然是倍速×10，不传显示出来的小数。
+    static var httpSpeakSpeed: Int { httpSpeakSpeed(for: speechRate) }
 
-    /// 系统语音语速倍率（界面显示值）。
-    static var rateDisplay: Double { rateDisplay(for: speechRate) }
+    static func httpSpeakSpeed(for value: Int) -> Int { clampedSpeechRate(value) + 5 }
 
-    static func rateDisplay(for value: Int) -> Double { Double(min(max(value, 0), 45) + 5) / 10.0 }
+    static func rateDisplay(for value: Int) -> Double { Double(httpSpeakSpeed(for: value)) / 10 }
 
     /// 默认定时（分钟），启动朗读时套用；0 = 不定时。
     static var timerDefault: Int {

@@ -112,6 +112,10 @@ struct ReaderView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceSettingsMotion
     @State private var settingsDestination: ReaderSettingsDestination?
+    @State private var editingFurniture = false
+    @State private var showReaderVoices = false
+    @ObservedObject private var regexRules = ReaderRegexHighlightPreferences.shared
+    @AppStorage("reader.bubble.haptics") private var bubbleHaptics = true
     /// 本次阅读会话的起点与章节足迹（只统计，不用于恢复进度）。
     @State private var statsStart: Date?
     @State private var statsChapters: Set<Int> = []
@@ -158,6 +162,7 @@ struct ReaderView: View {
     @StateObject private var manga = MangaSession()
 
     private func toggleBars() {
+        if editingFurniture { return }
         if showSettings { closeReaderSettings(); return }
         if !showBars { persistContinuousProgress(); syncMenuProgress() }
         withAnimation(.easeInOut(duration: 0.18)) { showBars.toggle() }
@@ -210,7 +215,7 @@ struct ReaderView: View {
     }
 
     private func commentTapped(_ target: String?) {
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if bubbleHaptics { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         openComment(target)
     }
 
@@ -236,6 +241,9 @@ struct ReaderView: View {
     }
 
     private var theme: (bg: Color, fg: Color, name: String) { settings.currentPaper }
+    private var readerSpeechTint: UIColor {
+        ReaderAloudHighlightStyle.color(forBackground: UIColor(theme.bg), legacyOverride: settings.runningHighlightColor)
+    }
 
     var body: some View { readerLifecycle }
 
@@ -298,7 +306,9 @@ struct ReaderView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
-        .statusBarHidden(!(showSettings && readerChromeMounted))
+        .statusBarHidden(!(readerChromeMounted && (showSettings || settings.showSystemStatusBar)))
+        .modifier(ReaderScreenActivity(keepsAwake: readerChromeMounted && settings.keepScreenAwake))
+        .modifier(ReaderBatteryActivity(wantsBattery: readerChromeMounted && settings.pageFurniture.layout.needsBattery))
         .onChange(of: systemReaderMode, initial: true) { _, mode in settings.syncSystemAppearance(mode) }
         .modifier(SourceToneChangeReloader(
             bookOrigin: book.origin,
@@ -325,13 +335,14 @@ struct ReaderView: View {
                     onScrub: scrubReader, onPrevious: { go(index - 1) }, onNext: { go(index + 1) },
                     onTOC: { showToc = true },
                     onSpeech: {
-                        if bookAudio.chapterURL != nil { bookAudio.toggle() } else { showAloudPanel = true }
+                        if bookAudio.chapterURL != nil { bookAudio.toggle() }
+                        else { aloud.handleReaderSpeechTap { showAloudPanel = true } }
                     },
                     onSearch: { showReaderSearch = true }, onSettings: { openReaderSettings() },
                     onSpeechLongPress: {
-                        guard bookAudio.chapterURL != nil else { return }
                         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        withAnimation(.easeInOut(duration: 0.22)) { forceAudioPlayer = true }
+                        if bookAudio.chapterURL == nil { showAloudPanel = true }
+                        else { withAnimation(.easeInOut(duration: 0.22)) { forceAudioPlayer = true } }
                     })
                     .transition(.opacity)
             }
@@ -472,6 +483,7 @@ struct ReaderView: View {
             }
         }
         .overlay { readerSettingsLayer }
+        .overlay { readerFurnitureEditor }
         .sheet(item: $settingsDestination) { readerSettingsSheet($0) }
         .sheet(item: $commentTarget) { target in
             if let u = URL(string: target.url) {
@@ -480,8 +492,11 @@ struct ReaderView: View {
         }
     }
 
+    private var layoutRevision: String { "\(settings.paginationSignature)|regex=\(regexRules.revision)" }
+
     private var readerLifecycle: some View {
         readerWithTransientLayers
+        .readerInterfaceFont(settings.interfaceUsesThemeFont)
         .onChange(of: scenePhase) { phase in
             if phase != .active {
                 accumulateReadingTime()
@@ -505,7 +520,7 @@ struct ReaderView: View {
             repaginate()
             if settings.pageMode == 0, !loading { resetScroll(landing: .saved(store.scrollPosition(book))) }
         }
-        .onChange(of: settings.paginationSignature) { scheduleRepaginate() }
+        .onChange(of: layoutRevision) { scheduleRepaginate() }
         .onChange(of: settings.pageMode) { mode in
             aloud.stop()
             pendingEdge = nil
@@ -586,17 +601,14 @@ struct ReaderView: View {
     }
 
     @ViewBuilder private func readerSettingsSheet(_ destination: ReaderSettingsDestination) -> some View {
-        if destination == .speech {
-            AloudVoiceSheet(aloud: aloud, currentBook: book, currentChapter: currentChapterItem,
-                            onUseSourceTone: { source, tone in await useSourceToneAudio(source: source, tone: tone) },
-                            onStopSourceAudio: {
-                                guard SourceToneAudio.isActive(bookUrl: book.bookUrl) else { return }
-                                bookAudio.stop()
-                                SourceToneAudio.deactivate(bookUrl: book.bookUrl)
-                                BookKindStore.save(.text, bookUrl: book.bookUrl)
-                                forceAudioPlayer = false
-                            }, showsReaderSpeed: true)
-        } else {
+        switch destination {
+        case .preferences, .display, .speech:
+            let initial: ReaderPreferencesTab = destination == .display ? .display : destination == .speech ? .speech : .theme
+            ReaderPreferencesSheet(settings: settings, initialTab: initial, onEditFurniture: startFurnitureEditing) {
+                ReaderSpeechSettings(aloud: aloud, openVoices: { showReaderVoices = true }, stopSourceAudio: stopReaderSourceTone)
+                    .sheet(isPresented: $showReaderVoices) { readerVoices }
+            }
+        default:
             NavigationStack {
                 readerSettingsPage(destination)
                     .toolbar {
@@ -606,16 +618,46 @@ struct ReaderView: View {
                         }
                     }
             }
+            .readerInterfaceFont(settings.interfaceUsesThemeFont)
             .presentationDragIndicator(.visible)
         }
     }
 
+    private var readerVoices: some View {
+        AloudVoiceSheet(aloud: aloud, currentBook: book, currentChapter: currentChapterItem,
+                        onUseSourceTone: { source, tone in await useSourceToneAudio(source: source, tone: tone) },
+                        onStopSourceAudio: stopReaderSourceTone)
+    }
+
+    private func stopReaderSourceTone() {
+        guard SourceToneAudio.isActive(bookUrl: book.bookUrl) else { return }
+        bookAudio.stop()
+        SourceToneAudio.deactivate(bookUrl: book.bookUrl)
+        BookKindStore.save(.text, bookUrl: book.bookUrl)
+        forceAudioPlayer = false
+    }
+
     @ViewBuilder private func readerSettingsPage(_ destination: ReaderSettingsDestination) -> some View {
         switch destination {
-        case .bubbles: BubbleStyleSettingsView()
-        case .title: ChapterTitleStyleEditor(settings: settings)
+        case .bubbles: BubbleStyleSettingsView(showsOwnDone: false)
+        case .title: ChapterTitleStyleEditor(settings: settings, showsOwnDone: false)
         case .fonts: FontManagerView()
-        default: ReaderSettingsForm(settings: settings, destination: destination)
+        default: ReaderSettingsForm(settings: settings, destination: destination, onEditFurniture: startFurnitureEditing)
+        }
+    }
+
+    private func startFurnitureEditing() {
+        settingsDestination = nil
+        showSettings = false
+        showBars = false
+        editingFurniture = true
+    }
+
+    @ViewBuilder private var readerFurnitureEditor: some View {
+        if editingFurniture {
+            ReaderFurnitureEditor(settings: settings, foreground: theme.fg, background: theme.bg) {
+                editingFurniture = false
+            }
         }
     }
 
@@ -1121,10 +1163,10 @@ struct ReaderView: View {
         } else {
             ReaderContinuousScrollView(chapters: scrollChapters.map { chapter in
                 ReaderScrollChapter(id: chapter.id, revision: chapter.revision,
-                                    content: AnyView(scrollChapterBody(chapter)),
-                                    appearanceID: "\(settings.paperSignature)|\(settings.highlightStyle)|\(scrollBoundaryRevision(for: chapter.id))")
+                                    content: AnyView(scrollChapterBody(chapter).readerInterfaceFont(settings.interfaceUsesThemeFont)),
+                                    appearanceID: "\(settings.paperSignature)|\(settings.highlightStyle)|\(aloud.highlightRevision)|\(regexRules.revision)|\(scrollBoundaryRevision(for: chapter.id))")
             }, request: scrollRequest,
-                layoutID: "\(settings.typographyValues)|\(readingFonts.selectedPostScriptName)|\(settings.chapterTitleSignature)|\(settings.furnitureSignature)",
+                layoutID: "\(settings.typographyValues)|\(readingFonts.selectedPostScriptName)|\(settings.chapterTitleSignature)|\(settings.furnitureSignature)|\(settings.interfaceUsesThemeFont)",
                 background: UIColor(settings.pageBackground),
                 onPosition: { chapter, position in recordContinuousPosition(chapter, position: position) },
                 onApproachEdge: { direction in loadScrollNeighbor(direction) },
@@ -1152,31 +1194,28 @@ struct ReaderView: View {
     private func scrollChapterBody(_ content: ScrollReaderChapter) -> some View {
         let chapter = chapters[content.id]
         return VStack(alignment: .leading, spacing: CGFloat(settings.paragraphSpacingPoints)) {
-            if settings.showRunningHeader {
-                ReaderRunningHeader(title: book.name, chapter: chapter.title, foreground: theme.fg)
-            }
+            if settings.showRunningHeader { scrollingFurniture(chapter: chapter, index: content.id, top: true) }
             if chapter.isVolume {
                 VolumeTitleView(title: chapter.title, foreground: theme.fg)
                     .padding(.vertical, 36)
                     .contentShape(Rectangle())
                     .onTapGesture { toggleBars() }
             } else {
-                ChapterTitleView(title: chapter.title, fontSize: CGFloat(settings.fontSize),
-                                 color: UIColor(theme.fg), style: settings.chapterTitleStyle)
-                    .padding(.top, max(CGFloat(settings.fontSize), 20))
-                    .padding(.bottom, ChapterTitleLayout.bottomSpacing(fontSize: CGFloat(settings.fontSize),
-                                                                       style: settings.chapterTitleStyle))
-                    .contentShape(Rectangle())
-                    .onTapGesture { toggleBars() }
+                if settings.titleVisible {
+                    ChapterTitleView(title: chapter.title, fontSize: CGFloat(settings.fontSize),
+                                     color: UIColor(theme.fg), style: settings.chapterTitleStyle)
+                        .padding(.top, settings.chapterTitleStyle.readerTopSpace.map { CGFloat($0) } ?? max(CGFloat(settings.fontSize), 20))
+                        .padding(.bottom, ChapterTitleLayout.bottomSpacing(fontSize: CGFloat(settings.fontSize),
+                                                                           style: settings.chapterTitleStyle))
+                        .contentShape(Rectangle())
+                        .onTapGesture { toggleBars() }
+                }
                 ForEach(Array(content.readingBlocks.enumerated()), id: \.offset) { blockIndex, block in
                     blockView(block, chapter: content.id, blockIndex: blockIndex)
                         .padding(.top, scrollParagraphLeadingGap(in: content.readingBlocks, at: blockIndex))
                 }
             }
-            if settings.showRunningFooter {
-                ReaderRunningFooter(title: book.name, chapter: chapter.title,
-                    position: "\(content.id + 1)/\(max(chapters.count, 1))", foreground: theme.fg)
-            }
+            if settings.showRunningFooter { scrollingFurniture(chapter: chapter, index: content.id, top: false) }
         }
         .foregroundStyle(theme.fg)
         .padding(.leading, CGFloat(settings.leftMargin))
@@ -1192,6 +1231,20 @@ struct ReaderView: View {
         }
         .overlay(alignment: .bottom) {
             if content.id == scrollChapters.last?.id { scrollBoundary(1) }
+        }
+    }
+
+    @ViewBuilder private func scrollingFurniture(chapter: BookChapter, index: Int, top: Bool) -> some View {
+        let position = "\(index + 1)/\(max(chapters.count, 1))"
+        if let components = settings.pageFurniture.layout.custom(for: .body) {
+            ReaderFurnitureRow(components: components, top: top, book: book.name, chapter: chapter.title,
+                               position: position, foreground: theme.fg, customFont: settings.furnitureUsesCustomFont)
+        } else if top {
+            ReaderRunningHeader(title: book.name, chapter: chapter.title, foreground: theme.fg)
+                .environment(\.readerUsesThemeUIFont, settings.furnitureUsesCustomFont)
+        } else {
+            ReaderRunningFooter(title: book.name, chapter: chapter.title, position: position, foreground: theme.fg)
+                .environment(\.readerUsesThemeUIFont, settings.furnitureUsesCustomFont)
         }
     }
 
@@ -1285,7 +1338,7 @@ struct ReaderView: View {
     }
 
     private func recordContinuousPosition(_ chapter: Int, position: Int) {
-        guard settings.pageMode == 0, !loading, !showToc, !showSettings, commentTarget == nil,
+        guard settings.pageMode == 0, !loading, !showToc, !showSettings, !editingFurniture, commentTarget == nil,
               scrollChapters.contains(where: { $0.id == chapter }) else { return }
         scrollProgress.chapter = chapter
         scrollProgress.position = position
@@ -1350,11 +1403,11 @@ struct ReaderView: View {
             rightInset: CGFloat(settings.rightMargin),
             topInset: CGFloat(settings.topMargin),
             bottomInset: CGFloat(settings.bottomMargin),
-            chapterTitle: chapters.indices.contains(target) && !chapters[target].isVolume ? chapters[target].title : "",
+            chapterTitle: settings.titleVisible && chapters.indices.contains(target) && !chapters[target].isVolume ? chapters[target].title : "",
             titleStyle: settings.chapterTitleStyle,
             commentCardScale: settings.commentCardScaleFactor,
             showCommentEntries: settings.showCommentEntries,
-            pageFurniture: settings.pageFurniture)
+            pageFurniture: settings.pageFurniture, bodyStyle: settings.bodyStyle, regexMatcher: regexRules.matcher)
     }
 
     /// 多项设置在同一轮改变时（如日间/夜间整套切换）合并成一次重排。
@@ -1550,11 +1603,12 @@ struct ReaderView: View {
                 leftMargin: settings.leftMargin, rightMargin: settings.rightMargin,
                 topMargin: settings.topMargin, bottomMargin: settings.bottomMargin,
                 volumeTitle: chapter?.isVolume == true ? chapter?.title : nil,
-                showsChapterTitle: chapter?.isVolume != true,
+                showsChapterTitle: settings.titleVisible && chapter?.isVolume != true,
                 titleStyle: settings.chapterTitleStyle,
                 aloudHighlight: activeHighlight, aloudChapter: target,
-                runningHighlightColor: settings.runningHighlightColor,
-                pageFurniture: settings.pageFurniture, headerTitle: book.name).ignoresSafeArea())
+                runningHighlightColor: readerSpeechTint,
+                pageFurniture: settings.pageFurniture, headerTitle: book.name, bodyStyle: settings.bodyStyle)
+                .readerInterfaceFont(settings.interfaceUsesThemeFont).ignoresSafeArea())
         }
     }
 
@@ -1577,6 +1631,8 @@ struct ReaderView: View {
                      background: UIColor(theme.bg),
                      onEdge: { dir in DispatchQueue.main.async { goAcrossEdge(dir) } },
                      onTapCenter: { toggleBars() }, contentID: pageContentID,
+                     fullScreenTap: settings.fullScreenPageTurn,
+                     onSwipeUp: settings.swipeUpToExit && !showBars && !showSettings && !editingFurniture ? requestReaderExit : nil,
                      chapterDirection: pendingChapterDirection,
                      onContentTransitionCompleted: {
                          pendingEdge = nil
@@ -1679,9 +1735,10 @@ struct ReaderView: View {
                                     lineSpacing: settings.lineSpacingPoints,
                                     color: UIColor(theme.fg),
                                     fullJustify: settings.fullJustify,
+                                    bodyStyle: settings.bodyStyle, regexMatcher: regexRules.matcher,
                                     onTextTap: { toggleBars() },
                                     selection: textSelectionActions,
-                                    highlightColor: settings.runningHighlightColor ?? ReaderAloudHighlightStyle.color(forBackground: UIColor(theme.bg)),
+                                    highlightColor: readerSpeechTint,
                                     aloudHighlight: chapter == nil ? nil : activeHighlight,
                                     aloudChapter: chapter,
                                     aloudBlock: blockIndex,

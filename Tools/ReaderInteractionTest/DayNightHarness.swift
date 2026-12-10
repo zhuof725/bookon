@@ -89,7 +89,11 @@ struct ReaderSettingsHarnessView: View {
             "lineSpacing", "paragraphSpacing", "readerLineHeightTenths", "readerParagraphHeightTenths",
             "readerFullJustify", "readerBottomJustify", "leftMargin", "rightMargin", "topMargin", "bottomMargin",
             "readerBackgroundMode", "readerCustomBackgroundHex", "readerBackgroundImageID", "reader.imageCurlDefault.v1",
-            "pageMode", "pageTurnStyle", "reader.runningHeader.v1", "reader.runningFooter.v1", "reader.aloud.highlight.v1"
+            "pageMode", "pageTurnStyle", "reader.runningHeader.v1", "reader.runningFooter.v1", "reader.aloud.highlight.v1",
+            "reader.screen.keepAwake", "reader.screen.showStatusBar", "reader.interface.followThemeFont",
+            "reader.text.simplified", "reader.furniture.layout", "reader.furniture.useCustomFont",
+            "reader.text.indent", "reader.text.tracking", "reader.text.weight", "reader.text.center",
+            "reader.text.blankLines", "reader.text.underline", "reader.text.inkHex", "reader.regexHighlight.v1"
         ]
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
         if !cleanOnly { UserDefaults.standard.set(false, forKey: "reader.followSystemAppearance.v1") }
@@ -141,6 +145,19 @@ struct ReaderSettingsHarnessView: View {
                 }
             }
             .sheet(item: $form) { route in
+                if route.destination == .preferences || route.destination == .display {
+                    ReaderPreferencesSheet(settings: settings, initialTab: route.destination == .display ? .display : .theme) {
+                        Section("测试占位") { Text("朗读使用 App 播放控制器") }
+                    }
+                } else {
+                    formPage(route)
+                }
+            }
+            .environment(\.colorScheme, systemMode == .day ? .light : .dark)
+            .onChange(of: systemMode, initial: true) { _, mode in settings.syncSystemAppearance(mode) }
+        }
+
+        private func formPage(_ route: FormRoute) -> some View {
                 NavigationStack {
                     ReaderSettingsForm(settings: settings, destination: route.destination)
                         .toolbar {
@@ -150,14 +167,11 @@ struct ReaderSettingsHarnessView: View {
                             }
                         }
                 }
-            }
-            .environment(\.colorScheme, systemMode == .day ? .light : .dark)
-            .onChange(of: systemMode, initial: true) { _, mode in settings.syncSystemAppearance(mode) }
         }
 
         private func open(_ destination: ReaderSettingsDestination) {
             switch destination {
-            case .display, .spacing, .highlight, .furniture, .more:
+            case .display, .spacing, .highlight, .furniture, .more, .preferences:
                 form = FormRoute(destination: destination)
             case .speech, .bubbles, .title, .fonts:
                 break // These destinations have separate fixtures/services.
@@ -167,7 +181,8 @@ struct ReaderSettingsHarnessView: View {
         private var stateText: String {
             ["mode=\(settings.mode)", "theme=\(settings.theme)", "font=\(settings.fontSize)",
              "follow=\(settings.followsSystemAppearance)", "page=\(settings.pageMode)", "turn=\(settings.pageTurnStyle)",
-             "header=\(settings.showRunningHeader)", "footer=\(settings.showRunningFooter)"].joined(separator: " ")
+             "header=\(settings.showRunningHeader)", "footer=\(settings.showRunningFooter)",
+             "status=\(settings.showSystemStatusBar)", "simplified=\(settings.prefersSimplifiedChinese)"].joined(separator: " ")
         }
     }
 }

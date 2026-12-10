@@ -81,6 +81,32 @@ final class ReaderSettingsPanelTests: XCTestCase {
         XCTAssertTrue(control("tile.furniture").isHittable)
     }
 
+    func testCompleteSettingsSectionsAndLiveDisplay() {
+        launch("--reset-reader-settings")
+        tap(control("tile.display"))
+        let statusBar = app.switches["reader.display.statusBar"]
+        XCTAssertTrue(statusBar.waitForExistence(timeout: 6))
+        XCTAssertNotNil(statusBar.value as? String)
+        tap(statusBar)
+        let simplified = app.switches["reader.display.simplified"]
+        tap(simplified)
+        let themes = app.segmentedControls.buttons["主题"].firstMatch
+        XCTAssertTrue(themes.waitForExistence(timeout: 4))
+        themes.tap()
+        XCTAssertTrue(app.switches["reader.settings.fullScreen"].waitForExistence(timeout: 4))
+        app.segmentedControls.buttons["显示"].firstMatch.tap()
+        XCTAssertEqual(statusBar.value as? String, "1")
+        let rules = app.buttons["reader.display.regex"]
+        for _ in 0..<3 where !rules.isHittable { app.swipeUp() }
+        tap(rules)
+        let enabled = app.switches["reader.regexHighlight.enabled"]
+        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+        tap(enabled)
+        tap(app.buttons["reader.regexHighlight.done"])
+        tap(control("done"))
+        expectState(["status=true", "simplified=true"])
+    }
+
     override func setUp() {
         super.setUp()
         continueAfterFailure = false

@@ -126,6 +126,11 @@ struct ChapterTitleStyle: Equatable {
     var borderBottomWidth: Double?
     var borderBottomColor: Color?
 
+    // User layout controls, outside the subset accepted from CSS.
+    var readerTopSpace: Double?
+    var readerBottomSpace: Double?
+    var readerMaxLines = 0
+
     static let empty = ChapterTitleStyle()
 
     /// 简单设置（字号 / 字重 / 位置）对应的样式；没有高级 CSS 时用它。

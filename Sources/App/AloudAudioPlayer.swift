@@ -70,17 +70,47 @@ final class AloudAudioPlayer {
     }
 
     /// 换源文件，保留音频图；准备从头播放。
-    func load(url: URL) throws {
+    func load(url: URL, droppingTailFrames: AVAudioFramePosition = 0) throws {
         stop()
         let newFile = try AVAudioFile(forReading: url)
         file = newFile
         sampleRate = newFile.processingFormat.sampleRate
-        totalFrames = newFile.length
+        totalFrames = newFile.length - max(0, min(droppingTailFrames, newFile.length - 1))
         duration = sampleRate > 0 ? Double(totalFrames) / sampleRate : 0
         connectGraph(for: newFile.processingFormat, force: true)
         scheduleStartFrame = 0
         pausedTime = nil
         hasStarted = false
+    }
+
+    /// Decode only the bounded tail off the UI actor. Only contiguous near-zero
+    /// frames after the last audible sample are removed, leaving a small guard.
+    nonisolated static func trailingSilenceFrames(url: URL, milliseconds: Int) -> AVAudioFramePosition {
+        guard milliseconds > 0, let tail = try? AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32,
+                                                             interleaved: false) else { return 0 }
+        let format = tail.processingFormat
+        let rate = format.sampleRate
+        guard rate.isFinite, (8_000...192_000).contains(rate), (1...8).contains(format.channelCount),
+              tail.length > AVAudioFramePosition(rate * 0.3) else { return 0 }
+        let capacity = min(AVAudioFramePosition(rate * Double(min(milliseconds, 2000)) / 1000),
+                           tail.length - AVAudioFramePosition(rate * 0.25))
+        guard capacity > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(capacity)) else { return 0 }
+        tail.framePosition = tail.length - capacity
+        do { try tail.read(into: buffer, frameCount: AVAudioFrameCount(capacity)) }
+        catch { return 0 }
+        guard let channels = buffer.floatChannelData,
+              buffer.frameLength == AVAudioFrameCount(capacity) else { return 0 }
+        var silent = 0
+        for frame in stride(from: Int(buffer.frameLength) - 1, through: 0, by: -1) {
+            var quiet = true
+            for channel in 0..<Int(format.channelCount) {
+                let sample = channels[channel][frame]
+                if !sample.isFinite || abs(sample) > 0.0015 { quiet = false; break }
+            }
+            if !quiet { break }
+            silent += 1
+        }
+        return AVAudioFramePosition(max(0, silent - Int(rate * 0.045)))
     }
 
     @discardableResult

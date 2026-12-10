@@ -23,6 +23,8 @@ enum PageTurnStyle: Int, CaseIterable {
 struct ReaderPageFurniture: Equatable {
     var showHeader: Bool = false
     var showFooter: Bool = true
+    var layout = ReaderFurnitureLayout()
+    var customFont = false
     static let legacy = Self()
     static let lineHeight: CGFloat = 16
     var headerSpace: CGFloat { showHeader ? Self.lineHeight + 6 : 0 }
@@ -63,6 +65,7 @@ struct PageContentView: View {
     var runningHighlightColor: UIColor? = nil
     var pageFurniture: ReaderPageFurniture = .legacy
     var headerTitle: String? = nil
+    var bodyStyle = ReaderBodyStyle()
 
     private var effectiveLineSpacing: CGFloat {
         CGFloat(lineSpacing) + CGFloat(page.justifiedGap ?? 0)
@@ -98,6 +101,7 @@ struct PageContentView: View {
         let chapterTitleSpace: CGFloat = showsChapterTitle && pageNumber == 1 && !title.isEmpty
             ? ChapterTitleLayout.height(title: title, fontSize: CGFloat(fontSize), width: textWidth,
                                         style: titleStyle)
+                + CGFloat(titleStyle.readerTopSpace ?? 0)
                 + ChapterTitleLayout.bottomSpacing(fontSize: CGFloat(fontSize), style: titleStyle)
                 + CGFloat(paragraphSpacing)
             : 0
@@ -106,11 +110,28 @@ struct PageContentView: View {
             - pageFurniture.footerSpace - chapterTitleSpace, 0)
     }
 
+    private var customFurniture: [String: ReaderFurnitureLayout.Component]? {
+        pageFurniture.layout.custom(for: pageNumber == 1 ? .first : .body)
+    }
+
+    @ViewBuilder private func furnitureRow(top: Bool) -> some View {
+        if let components = customFurniture {
+            ReaderFurnitureRow(components: components, top: top, book: headerTitle ?? title,
+                               chapter: title, position: "\(pageNumber)/\(pageCount)",
+                               foreground: fg, customFont: pageFurniture.customFont)
+                .padding(.leading, CGFloat(leftMargin))
+                .padding(.trailing, CGFloat(rightMargin))
+                .padding(top ? .top : .bottom, top ? safeInsets.top + CGFloat(topMargin) : safeInsets.bottom + CGFloat(bottomMargin))
+        } else if top { runningHeader }
+        else { runningFooter }
+    }
+
     private var runningHeader: some View {
         Text(headerTitle.flatMap { $0.isEmpty ? nil : $0 } ?? title)
             .lineLimit(1)
             .accessibilityIdentifier("reader-header-title")
             .appFont(.system(size: 11))
+            .environment(\.readerUsesThemeUIFont, pageFurniture.customFont)
             .foregroundStyle(fg.opacity(0.45))
             .frame(maxWidth: .infinity, minHeight: ReaderPageFurniture.lineHeight,
                    maxHeight: ReaderPageFurniture.lineHeight, alignment: .leading)
@@ -127,6 +148,7 @@ struct PageContentView: View {
             Text("\(pageNumber)/\(pageCount)").monospacedDigit().accessibilityIdentifier("reader-footer-page")
         }
         .appFont(.system(size: 11))
+        .environment(\.readerUsesThemeUIFont, pageFurniture.customFont)
         .foregroundStyle(fg.opacity(0.45))
         .frame(maxWidth: .infinity, minHeight: ReaderPageFurniture.lineHeight,
                maxHeight: ReaderPageFurniture.lineHeight, alignment: .bottom)
@@ -161,6 +183,7 @@ struct PageContentView: View {
                     ChapterTitleView(title: title, fontSize: CGFloat(fontSize), color: UIColor(fg),
                                      style: titleStyle)
                         .frame(maxWidth: .infinity)
+                        .padding(.top, CGFloat(titleStyle.readerTopSpace ?? 0))
                         .padding(.bottom, ChapterTitleLayout.bottomSpacing(fontSize: CGFloat(fontSize),
                                                                           style: titleStyle) + CGFloat(paragraphSpacing))
                 }
@@ -178,6 +201,7 @@ struct PageContentView: View {
                                                 zhLayout: page.zhLayout,
                                                 paragraphEnd: page.blockLineCounts.count == page.blocks.count
                                                     ? page.paragraphEndIndices.contains(blockIndex) : true,
+                                                bodyStyle: bodyStyle, regexRuns: page.regexHighlights[blockIndex] ?? [],
                                                 selection: selection,
                                                 highlightColor: runningHighlightColor ?? ReaderAloudHighlightStyle.color(forBackground: UIColor(bg)),
                                                 aloudHighlight: aloudHighlight,
@@ -243,10 +267,10 @@ struct PageContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
             .overlay(alignment: .top) {
-                if pageFurniture.showHeader { runningHeader }
+                if pageFurniture.showHeader { furnitureRow(top: true) }
             }
             .overlay(alignment: .bottom) {
-                if pageFurniture.showFooter { runningFooter }
+                if pageFurniture.showFooter { furnitureRow(top: false) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -269,6 +293,8 @@ struct PageTurnView: View {
     let onEdge: (Int) -> Void
     let onTapCenter: () -> Void
     var contentID: String = ""
+    var fullScreenTap = false
+    var onSwipeUp: (() -> Void)? = nil
     var chapterDirection: Int = 0
     /// 每次内容替换稳定后调用（包括系统跳过动画），父层据此解除锁。
     var onContentTransitionCompleted: () -> Void = {}
@@ -312,6 +338,11 @@ struct PageTurnView: View {
             tap.cancelsTouchesInView = false
             tap.require(toFail: pan)
             vc.view.addGestureRecognizer(tap)
+            let exitSwipe = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(PageTurnCoordinator.swipedUp(_:)))
+            exitSwipe.direction = .up
+            exitSwipe.delegate = context.coordinator
+            exitSwipe.cancelsTouchesInView = false
+            vc.view.addGestureRecognizer(exitSwipe)
             context.coordinator.update(model)
             return vc
         }

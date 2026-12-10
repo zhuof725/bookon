@@ -5,7 +5,7 @@ import AVFoundation
 /// 语音引擎为系统语音时无预加载，仍保留可调（切到在线引擎即生效）。
 struct AloudPreloadCard: View {
     @AppStorage(AloudTTSConfig.preloadKey) private var storedCount = AloudTTSConfig.defaultPreloadCount
-    @AppStorage(AloudTTSConfig.earlyAdvanceKey) private var earlyAdvance = 0
+    @AppStorage(AloudTTSConfig.tailTrimKey) private var earlyAdvance = 0
     private let range = AloudTTSConfig.preloadRange
     private var count: Int { AloudTTSConfig.clampedPreloadCount(storedCount) }
     @ThemePalette private var palette
@@ -52,7 +52,7 @@ struct AloudPreloadCard: View {
                 Divider().padding(.vertical, 2)
 
                 HStack(alignment: .center, spacing: 8) {
-                    Text("片尾提前切换").appFont(.body)
+                    Text("裁剪尾部静音").appFont(.body)
                     Spacer(minLength: 8)
                     Text(earlyAdvance == 0 ? "关闭" : "\(earlyAdvance) ms")
                         .appFont(.subheadline)
@@ -61,10 +61,10 @@ struct AloudPreloadCard: View {
                 }
                 Slider(value: Binding(get: { Double(earlyAdvance) },
                                       set: { earlyAdvance = Int($0.rounded()) }),
-                       in: 0...1000, step: 50)
+                       in: 0...2000, step: 50)
                     .tint(palette.accent)
                     .accessibilityIdentifier("reader.aloud.earlyAdvance")
-                Text("0 关闭；仅在线引擎。")
+                Text("0 关闭；仅在线引擎，仅裁去检测到的静音。")
                     .appFont(.footnote).foregroundStyle(palette.secondary)
             }
             .padding(.horizontal, 16).padding(.vertical, 16)

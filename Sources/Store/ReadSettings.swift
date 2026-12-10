@@ -32,6 +32,13 @@ struct ReaderModeLayout: Codable, Equatable {
     var backgroundMode: Int? = nil
     var backgroundHex: String? = nil
     var imageID: String? = nil
+    var textHex: String? = nil
+    var indent: Int? = nil
+    var tracking: Double? = nil
+    var weight: Double? = nil
+    var center: Bool? = nil
+    var blankLines: Int? = nil
+    var underline: Bool? = nil
 }
 
 final class ReadSettings: ObservableObject {
@@ -59,6 +66,25 @@ final class ReadSettings: ObservableObject {
     @AppStorage("reader.runningHeader.v1") var showRunningHeader = false
     @AppStorage("reader.runningFooter.v1") var showRunningFooter = true
     @AppStorage("reader.aloud.highlight.v1") var highlightStyle = "automatic"
+    @AppStorage("reader.screen.keepAwake") var keepScreenAwake = false
+    @AppStorage("reader.screen.showStatusBar") var showSystemStatusBar = false
+    @AppStorage("reader.interface.followThemeFont") var interfaceUsesThemeFont = true
+    @AppStorage("reader.text.simplified") var prefersSimplifiedChinese = false
+    @AppStorage("reader.gestures.fullScreenPageTurn") var fullScreenPageTurn = false
+    @AppStorage("reader.gestures.swipeUpExit") var swipeUpToExit = false
+    @AppStorage("reader.text.indent") var bodyIndent = 2
+    @AppStorage("reader.text.tracking") var bodyTracking: Double = 0
+    @AppStorage("reader.text.weight") var bodyWeight: Double = 0
+    @AppStorage("reader.text.center") var bodyCenter = false
+    @AppStorage("reader.text.blankLines") var paragraphBlankLines = 0
+    @AppStorage("reader.text.underline") var bodyUnderline = false
+    @AppStorage("reader.text.inkHex") var customTextHex = ""
+    @AppStorage("reader.title.visible") var titleVisible = true
+    @AppStorage("reader.title.maxLines") var titleMaxLines = 0
+    @AppStorage("reader.title.topSpacing") var titleTopSpacing: Double = -1
+    @AppStorage("reader.title.bottomSpacing") var titleBottomSpacing: Double = -1
+    @AppStorage("reader.furniture.layout") var furnitureLayoutData: Data = Data()
+    @AppStorage("reader.furniture.useCustomFont") var furnitureUsesCustomFont = false
     /// 章节标题的 CSS 样式（空串 = 默认外观）。
     @AppStorage("readerChapterTitleCSS") var chapterTitleCSS: String = ""
     /// 章节标题简单设置：字号（0 = 跟随正文）、字重、位置，以及是否叠加高级 CSS。
@@ -203,10 +229,19 @@ final class ReadSettings: ObservableObject {
     }
 
     var pageFurniture: ReaderPageFurniture {
-        ReaderPageFurniture(showHeader: showRunningHeader, showFooter: showRunningFooter)
+        ReaderPageFurniture(showHeader: showRunningHeader, showFooter: showRunningFooter,
+                            layout: .read(furnitureLayoutData), customFont: furnitureUsesCustomFont)
     }
 
-    var furnitureSignature: String { "\(showRunningHeader)|\(showRunningFooter)" }
+    var furnitureSignature: String {
+        "\(showRunningHeader)|\(showRunningFooter)|\(furnitureUsesCustomFont)|\(furnitureLayoutData.base64EncodedString())"
+    }
+
+    var bodyStyle: ReaderBodyStyle {
+        ReaderBodyStyle(indent: min(4, max(0, bodyIndent)), tracking: min(6, max(-3, bodyTracking)),
+                        weight: min(1, max(-1, bodyWeight)), center: bodyCenter,
+                        underline: bodyUnderline, simplified: prefersSimplifiedChinese)
+    }
 
     var runningHighlightColor: UIColor? {
         (ReaderHighlightPreset(rawValue: highlightStyle) ?? .automatic).color
@@ -237,11 +272,14 @@ final class ReadSettings: ObservableObject {
     }
 
     var currentPaper: (bg: Color, fg: Color, name: String) {
+        var paper = Self.themes[min(max(theme, 0), Self.themes.count - 1)]
         if backgroundMode != 0 {
-            return (customBackgroundColor, customForegroundColor,
-                    backgroundMode == 2 ? "图片" : "自定义")
+            paper = (customBackgroundColor, customForegroundColor, backgroundMode == 2 ? "图片" : "自定义")
         }
-        return Self.themes[min(max(theme, 0), Self.themes.count - 1)]
+        if customTextHex.count == 6, UInt32(customTextHex, radix: 16) != nil {
+            paper.fg = AppThemeColor.color(customTextHex)
+        }
+        return paper
     }
 
     /// 图片模式页面本体透明，图片原样铺满；纯色/预设仍是实色。
@@ -250,7 +288,7 @@ final class ReadSettings: ObservableObject {
     }
 
     var paperSignature: String {
-        "mode-\(backgroundMode)-\(customBackgroundHex)-\(backgroundImageID)-theme-\(theme)"
+        "mode-\(backgroundMode)-\(customBackgroundHex)-\(backgroundImageID)-theme-\(theme)-ink-\(customTextHex)"
     }
 
     /// 影响分页结果的排版参数汇总。
@@ -265,6 +303,8 @@ final class ReadSettings: ObservableObject {
             "\(paragraphSpacing)",
             "\(fullJustify)",
             "\(bottomJustify)",
+            "\(bodyStyle)",
+            "\(paragraphBlankLines)",
             "\(leftMargin)",
             "\(rightMargin)",
             "\(topMargin)",
@@ -301,7 +341,9 @@ final class ReadSettings: ObservableObject {
                          paragraphSpacing: paragraphSpacing, fullJustify: fullJustify,
                          bottomJustify: bottomJustify, leftMargin: leftMargin, rightMargin: rightMargin,
                          topMargin: topMargin, bottomMargin: bottomMargin,
-                         backgroundMode: backgroundMode, backgroundHex: customBackgroundHex, imageID: backgroundImageID)
+                         backgroundMode: backgroundMode, backgroundHex: customBackgroundHex, imageID: backgroundImageID,
+                         textHex: customTextHex, indent: bodyIndent, tracking: bodyTracking, weight: bodyWeight,
+                         center: bodyCenter, blankLines: paragraphBlankLines, underline: bodyUnderline)
     }
 
     private func saveCurrentLayout(for mode: ReaderDayNightMode) { saveLayout(currentLayout(), for: mode) }
@@ -323,6 +365,7 @@ final class ReadSettings: ObservableObject {
         layout.backgroundMode = 0
         layout.backgroundHex = nil
         layout.imageID = nil
+        layout.textHex = nil
         return layout
     }
 
@@ -331,6 +374,13 @@ final class ReadSettings: ObservableObject {
         backgroundMode = layout.backgroundMode ?? 0
         customBackgroundHex = layout.backgroundHex ?? (mode == .day ? "F5EFE0" : "202022")
         backgroundImageID = layout.imageID ?? ""
+        customTextHex = layout.textHex ?? ""
+        bodyIndent = min(4, max(0, layout.indent ?? 2))
+        bodyTracking = min(6, max(-3, layout.tracking ?? 0))
+        bodyWeight = min(1, max(-1, layout.weight ?? 0))
+        bodyCenter = layout.center ?? false
+        paragraphBlankLines = min(3, max(0, layout.blankLines ?? 0))
+        bodyUnderline = layout.underline ?? false
         fontSize = min(36, max(12, layout.fontSize))
         lineSpacing = min(20, max(0, layout.lineSpacing))
         paragraphSpacing = min(20, max(0, layout.paragraphSpacing))
@@ -362,38 +412,46 @@ final class ReadSettings: ObservableObject {
     /// the UIKit layout boundary.
     var lineSpacingPoints: Double {
         Double(ReaderTextLayout.androidLineSpacingPoints(fontSize: CGFloat(fontSize),
-                                                          setting: CGFloat(lineSpacing)))
+                                                          setting: CGFloat(lineSpacing), weight: bodyStyle.weight))
     }
 
     var paragraphSpacingPoints: Double {
-        Double(ReaderTextLayout.androidParagraphSpacingPoints(fontSize: CGFloat(fontSize),
-                                                               setting: CGFloat(paragraphSpacing)))
+        let blanks = Double(min(3, max(0, paragraphBlankLines)))
+        let base = Double(ReaderTextLayout.androidParagraphSpacingPoints(fontSize: CGFloat(fontSize),
+                                                                         setting: CGFloat(paragraphSpacing),
+                                                                         weight: bodyStyle.weight))
+        return base + blanks * max(1, Double(ReaderTextLayout.metrics(fontSize: CGFloat(fontSize), weight: bodyStyle.weight).lineHeight) + lineSpacingPoints)
     }
 
     /// 最终生效的章节标题样式：简单设置打底，开启高级 CSS 时由 CSS 覆盖。
     var chapterTitleStyle: ChapterTitleStyle {
         var style = ChapterTitleStyle.simple(size: chapterTitleSize, weight: chapterTitleWeight,
                                              alignment: chapterTitleAlign)
-        guard chapterTitleAdvanced else { return style }
-        style.merge(ChapterTitleStyle.parse(chapterTitleCSS))
+        if titleTopSpacing >= 0 { style.readerTopSpace = min(titleTopSpacing, 120) }
+        if titleBottomSpacing >= 0 { style.readerBottomSpace = min(titleBottomSpacing, 120) }
+        style.readerMaxLines = min(8, max(0, titleMaxLines))
+        if chapterTitleAdvanced { style.merge(ChapterTitleStyle.parse(chapterTitleCSS)) }
         return style
     }
 
     /// 标题样式的版本串：阅读器据此重排版（简单设置 + 高级 CSS 都算）。
     var chapterTitleSignature: String {
-        "\(chapterTitleSize)|\(chapterTitleWeight)|\(chapterTitleAlign)|\(chapterTitleAdvanced)|\(chapterTitleCSS)"
+        "\(chapterTitleSize)|\(chapterTitleWeight)|\(chapterTitleAlign)|\(chapterTitleAdvanced)|\(chapterTitleCSS)|\(titleVisible)|\(titleMaxLines)|\(titleTopSpacing)|\(titleBottomSpacing)"
     }
 
     /// 有没有改过标题样式（设置页显示「默认 / 自定义」）。
     var chapterTitleIsDefault: Bool {
         if chapterTitleAdvanced, !ChapterTitleStyle.parse(chapterTitleCSS).isEmpty { return false }
-        return chapterTitleSize <= 0 && chapterTitleWeight == 600 && chapterTitleAlign == "center"
+        return titleVisible && titleMaxLines == 0 && titleTopSpacing < 0 && titleBottomSpacing < 0
+            && chapterTitleSize <= 0 && chapterTitleWeight == 600 && chapterTitleAlign == "center"
     }
 
     var typographyValues: [Double] {
         [fontSize, lineSpacing, paragraphSpacing, leftMargin, rightMargin, topMargin, bottomMargin,
          fullJustify ? 1 : 0, bottomJustify ? 1 : 0, Double(commentCardSize),
-         showCommentEntries ? 1 : 0]
+         showCommentEntries ? 1 : 0, Double(bodyIndent), bodyTracking, bodyWeight,
+         bodyCenter ? 1 : 0, Double(paragraphBlankLines), bodyUnderline ? 1 : 0,
+         prefersSimplifiedChinese ? 1 : 0]
     }
 
     /// 本章说卡片的字号倍率；跟随正文字号，再乘这个系数。

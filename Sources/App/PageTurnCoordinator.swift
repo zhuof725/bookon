@@ -380,11 +380,16 @@ final class PageTurnCoordinator: NSObject, UIPageViewControllerDataSource, UIPag
         }
     }
 
+    @objc func swipedUp(_ swipe: UISwipeGestureRecognizer) {
+        guard phase == .idle, swipe.state == .ended else { return }
+        applied.onSwipeUp?()
+    }
+
     @objc func tapped(_ tap: UITapGestureRecognizer) {
         guard phase == .idle, tap.state == .ended, let view = tap.view else { return }
         turnGesture = nil
         let x = tap.location(in: view).x / max(view.bounds.width, 1)
-        if x < 0.28 { go(-1) }
+        if x < 0.28 { go(applied.fullScreenTap ? 1 : -1) }
         else if x > 0.72 { go(1) }
         else { applied.onTapCenter() }
     }
@@ -425,6 +430,7 @@ final class PageTurnCoordinator: NSObject, UIPageViewControllerDataSource, UIPag
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        if recognizer is UISwipeGestureRecognizer { return phase == .idle && applied.onSwipeUp != nil }
         guard let pan = recognizer as? ChapterTurnPanObserver else { return phase == .idle }
         let translation = pan.translation(in: pan.view)
         return phase == .idle && turnGesture != nil && abs(translation.x) > abs(translation.y) * 1.25

@@ -151,6 +151,7 @@ enum RuleRegression {
         try CookieJarSwitchRegression.run(check)
         try TocParseRegression.run(check)
         try ChapterTitleStyleRegression.run(check)
+        try await ReaderRegexHighlightRegression.run()
         try LoginFormRegression.run(check)
         try ServerPanelLoginRegression.run(check)
         try await XiaoliuSourceRegression.run(check)

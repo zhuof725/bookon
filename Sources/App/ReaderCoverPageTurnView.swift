@@ -99,6 +99,11 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
         tap.cancelsTouchesInView = false
         tap.require(toFail: pan)
         view.addGestureRecognizer(tap)
+        let exitSwipe = UISwipeGestureRecognizer(target: self, action: #selector(swipedUp(_:)))
+        exitSwipe.direction = .up
+        exitSwipe.delegate = self
+        exitSwipe.cancelsTouchesInView = false
+        view.addGestureRecognizer(exitSwipe)
     }
 
     override func viewDidLoad() {
@@ -431,16 +436,22 @@ final class ReaderCoverPageTurnController: UIViewController, UIGestureRecognizer
         }
     }
 
+    @objc private func swipedUp(_ swipe: UISwipeGestureRecognizer) {
+        guard isIdle, swipe.state == .ended else { return }
+        applied.onSwipeUp?()
+    }
+
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
         guard phase == .idle, gesture.state == .ended else { return }
         let x = gesture.location(in: view).x / max(view.bounds.width, 1)
-        if x < 0.28 { go(-1) }
+        if x < 0.28 { go(applied.fullScreenTap ? 1 : -1) }
         else if x > 0.72 { go(1) }
         else { applied.onTapCenter() }
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard isIdle, shown != nil, view.bounds.width > 0 else { return false }
+        if recognizer is UISwipeGestureRecognizer { return applied.onSwipeUp != nil }
         guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
         let translation = pan.translation(in: view)
         let delta = translation == .zero ? pan.velocity(in: view) : translation

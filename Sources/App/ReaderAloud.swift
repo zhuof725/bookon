@@ -47,6 +47,24 @@ struct ReaderAloudHost {
 final class ReaderAloudController: NSObject, ObservableObject {
     enum PlaybackEngine { case system, http }
 
+    enum PlaybackStatus: String {
+        case stopped = "未开始"
+        case preparing = "准备中"
+        case playing = "朗读中"
+        case paused = "已暂停"
+
+        init(running: Bool, playing: Bool, preparing: Bool) {
+            self = !running ? .stopped : !playing ? .paused : preparing ? .preparing : .playing
+        }
+    }
+
+    var playbackStatus: PlaybackStatus {
+        PlaybackStatus(running: isRunning, playing: isPlaying, preparing: isPreparing || isBuffering)
+    }
+    /// For reader hosts caching rendered pages or scroll chapter roots; no repagination needed.
+    @Published private(set) var highlightRevision = 0
+    func speechHighlightColorsDidChange() { highlightRevision += 1 }
+
     let highlight = AloudHighlightModel()
     private var currentUtterance: AVSpeechUtterance?
     @Published private(set) var isRunning = false
@@ -165,6 +183,15 @@ final class ReaderAloudController: NSObject, ObservableObject {
     }
 
     // MARK: 入口
+
+    /// Keep source audio handling in the reader. This routes the TTS branch only.
+    func handleReaderSpeechTap(openPlayer: () -> Void) {
+        if AloudTTSConfig.readerInterface == .text {
+            togglePlay()
+        } else {
+            openPlayer()
+        }
+    }
 
     /// 阅读页点击「听书」：已启动就只展示面板；否则从当前位置开始朗读。
     func openCurrent() {
@@ -678,10 +705,9 @@ final class ReaderAloudController: NSObject, ObservableObject {
         synthesizer.speak(utterance)
     }
 
-    /// 原版语速值 0–45（默认 5）显示 ((v+5)/10) 倍；映射到 AVSpeech 的 0.5=1.0x。
+    /// 旧整数档位仍按 (v+5)/10 显示；系统语音另受 AVSpeech 可用速率限制。
     static func utteranceRate(_ value: Int) -> Float {
-        let factor = Float(min(max(value, 0), 45) + 5) / 10
-        let rate = 0.5 * factor
+        let rate = 0.5 * Float(AloudTTSConfig.rateDisplay(for: value))
         return min(max(rate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
     }
 
@@ -708,11 +734,15 @@ final class ReaderAloudController: NSObject, ObservableObject {
                 handleDownloadError(error, key: key)
                 return
             }
+            let trim = AloudTTSConfig.tailTrimMilliseconds
+            let silence = trim == 0 ? 0 : await Task.detached(priority: .utility) {
+                AloudAudioPlayer.trailingSilenceFrames(url: fileURL, milliseconds: trim)
+            }.value
             guard !Task.isCancelled, isRunning, isPlaying else { return }
             isBuffering = false
             let audio = audioPlayer()
             do {
-                try audio.load(url: fileURL)
+                try audio.load(url: fileURL, droppingTailFrames: silence)
             } catch {
                 handlePlayError(key: key)
                 return
@@ -757,7 +787,7 @@ final class ReaderAloudController: NSObject, ObservableObject {
 
     /// 本机播放速率：服务端不吃语速的引擎按界面倍速播放（音调不变）。
     private func playbackRate(for engine: HTTPTTS) -> Float {
-        engine.usesServerSpeed ? 1 : Float(AloudTTSConfig.rateDisplay)
+        engine.usesServerSpeed ? 1 : Float(AloudTTSConfig.rateDisplay(for: speed))
     }
 
     private func handleDownloadError(_ error: Error, key: String) {
@@ -1098,7 +1128,7 @@ final class ReaderAloudController: NSObject, ObservableObject {
             let duration = max(player.duration, 0.1)
             let chars = max(unit.text.count, 1)
             while !Task.isCancelled {
-                // 临近片尾时采样更密，片尾切换的触发点才够准。
+                // 临近片尾时采样更密，尽量跟到最后一个字。
                 let remaining = max(duration - player.currentTime, 0)
                 let interval: UInt64 = remaining < 1.2 ? 80_000_000 : 300_000_000
                 try? await Task.sleep(nanoseconds: interval)
@@ -1106,37 +1136,12 @@ final class ReaderAloudController: NSObject, ObservableObject {
                       self.unitIndex < self.units.count else { return }
                 let current = self.units[self.unitIndex]
                 guard current == unit else { return }
-                if self.shouldAdvanceBeforeEnd(duration: duration) {
-                    self.advanceBeforeEnd()
-                    return
-                }
                 let index = min(Int(Double(chars) * player.currentTime / duration), chars - 1)
                 self.host?.follow(chapterIndex, unit.offset + max(index, 0))
                 self.unitDurations[self.unitIndex] = max(player.duration, 0.1)
                 self.updateChapterProgress()
             }
         }
-    }
-
-    /// 片尾提前切换：在线音频剩余不足设定毫秒时，不再等它自然播完。
-    /// 系统语音没有音频文件，不会走到这里。
-    private func shouldAdvanceBeforeEnd(duration: TimeInterval) -> Bool {
-        guard let player, player.isPlaying else { return false }
-        let milliseconds = AloudTTSConfig.earlyAdvanceMilliseconds
-        guard milliseconds > 0 else { return false }
-        let threshold = Double(milliseconds) / 1000
-        // 很短的一段不要刚播就被判成片尾。
-        guard duration > threshold + 0.3, player.currentTime >= 0.2 else { return false }
-        let remaining = duration - player.currentTime
-        return remaining > 0 && remaining <= threshold
-    }
-
-    private func advanceBeforeEnd() {
-        expectingFinish = false
-        progressTask?.cancel()
-        progressTask = nil
-        player?.stop()
-        finishedUnit()
     }
 
     // MARK: 听书时长
@@ -1264,9 +1269,15 @@ final class ReaderAloudController: NSObject, ObservableObject {
 
     // MARK: 音频会话/中断
 
+    func applyAudioMixPreference() {
+        if isRunning { activateSession() }
+    }
+
     private func activateSession() {
         let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .spokenAudio, options: [])
+        let mix = AloudTTSConfig.mixesWithOtherAudio
+        try? session.setCategory(.playback, mode: mix ? .default : .spokenAudio,
+                                 options: mix ? [.mixWithOthers] : [])
         try? session.setActive(true)
     }
 

@@ -89,6 +89,7 @@ enum ChapterTitleLayout {
         } else {
             paragraph.alignment = .center
         }
+        if style.readerMaxLines > 0 { paragraph.lineBreakMode = .byTruncatingTail }
         if let lineHeight = style.lineHeight, lineHeight > 0 {
             paragraph.lineHeightMultiple = CGFloat(min(max(lineHeight, 0.6), 4))
         }
@@ -109,7 +110,8 @@ enum ChapterTitleLayout {
                            style: ChapterTitleStyle) -> CGFloat {
         guard !title.isEmpty else { return 0 }
         let label = UILabel()
-        label.numberOfLines = 0
+        label.numberOfLines = style.readerMaxLines
+        label.lineBreakMode = style.readerMaxLines > 0 ? .byTruncatingTail : .byWordWrapping
         label.attributedText = attributed(title: title, fontSize: fontSize, color: .black, style: style)
         return ceil(label.sizeThatFits(CGSize(width: max(width, 1), height: .greatestFiniteMagnitude)).height)
     }
@@ -125,7 +127,8 @@ enum ChapterTitleLayout {
 
     /// 标题下方的基础留白（不含样式的 margin-bottom）。
     static func bottomSpacing(fontSize: CGFloat, style: ChapterTitleStyle = .empty) -> CGFloat {
-        max(fontSize * 0.8, 14) + CGFloat(style.marginBottom ?? 0)
+        (style.readerBottomSpace.map { CGFloat($0) } ?? max(fontSize * 0.8, 14))
+            + CGFloat(style.marginBottom ?? 0)
     }
 
     @MainActor
@@ -165,6 +168,8 @@ final class ChapterTitleLabel: UILabel {
 
     func configure(title: String, fontSize: CGFloat, color: UIColor, style: ChapterTitleStyle) {
         self.style = style
+        numberOfLines = style.readerMaxLines
+        lineBreakMode = style.readerMaxLines > 0 ? .byTruncatingTail : .byWordWrapping
         baseColor = color
         attributedText = ChapterTitleLayout.attributed(title: title, fontSize: fontSize,
                                                        color: color, style: style)

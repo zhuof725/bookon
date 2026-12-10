@@ -10,13 +10,17 @@ struct CommentSheet: View {
     let url: URL
     var content: String?
     var heightFraction: CGFloat = 0.6
+    @AppStorage("reader.bubble.browserFull") private var browserFull = false
+    @AppStorage("reader.bubble.edgeBack") private var edgeBack = true
+    @Environment(\.dismiss) private var dismiss
+    @State private var detent: PresentationDetent = .large
 
     var body: some View {
-        // 不放额外按钮：下拉或点半屏外侧即可关闭。
-        CommentWebView(url: url, content: content)
+        CommentWebView(url: url, content: content, edgeBack: edgeBack, onDismiss: { dismiss() })
             .ignoresSafeArea(edges: .bottom)
             // 默认半屏；上划可展开到全屏，网页内容仍优先接收滚动。
-            .presentationDetents([.fraction(heightFraction), .large])
+            .presentationDetents([.fraction(heightFraction), .large], selection: $detent)
+            .onAppear { detent = browserFull ? .large : .fraction(heightFraction) }
             .presentationDragIndicator(.visible)
             .modifier(SheetCorner(radius: 20))
     }
@@ -39,15 +43,27 @@ struct CommentWebView: UIViewRepresentable {
     /// 书源直接给的 HTML 内容；有内容就按内容渲染（baseURL 仍用 url，
     /// 页面里的相对路径、fetch 的同源策略才和原版一致）。
     var content: String?
+    var edgeBack = false
+    var onDismiss: (() -> Void)? = nil
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let web = WKWebView(frame: .zero)
         web.customUserAgent = WebViewSupport.userAgent
         web.navigationDelegate = context.coordinator
+        let edge = UIScreenEdgePanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.backFromEdge(_:)))
+        edge.edges = .left
+        edge.isEnabled = edgeBack
+        context.coordinator.edge = edge
+        context.coordinator.onDismiss = onDismiss
+        web.addGestureRecognizer(edge)
+        web.scrollView.panGestureRecognizer.require(toFail: edge)
         load(web)
         return web
     }
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        context.coordinator.edge?.isEnabled = edgeBack
+        context.coordinator.onDismiss = onDismiss
+    }
 
     private func load(_ web: WKWebView) {
         if let content, !content.isEmpty {
@@ -62,6 +78,15 @@ struct CommentWebView: UIViewRepresentable {
     /// 段评页在白名单域名上（证书过期已按白名单放行）：WebView 的 TLS 校验必须走同一套规则，
     /// 否则加载失败只剩一片空白。
     final class Coordinator: NSObject, WKNavigationDelegate {
+        weak var edge: UIScreenEdgePanGestureRecognizer?
+        var onDismiss: (() -> Void)?
+
+        @objc func backFromEdge(_ sender: UIScreenEdgePanGestureRecognizer) {
+            guard sender.state == .ended, let web = sender.view as? WKWebView,
+                  sender.translation(in: web).x > 42 else { return }
+            if web.canGoBack { web.goBack() }
+            else { onDismiss?() }
+        }
     }
 }
 
@@ -153,7 +178,7 @@ enum CommentBubble {
 
     static func attachmentBounds(fontSize: CGFloat) -> CGRect {
         if let style = BubbleStyleRuntime.snapshot() { return BubbleStyleRenderer.bounds(style: style, fontSize: fontSize) }
-        let scale = max(fontSize, 1) / 23
+        let scale = max(fontSize, 1) / 23 * BubbleStyleRuntime.overallScaleMultiplier()
         return CGRect(x: 0, y: -4 * scale, width: 109 / 3 * scale, height: 85 / 3 * scale)
     }
 
@@ -161,10 +186,11 @@ enum CommentBubble {
     static func image(count: Int, fontSize: CGFloat, color: UIColor) -> UIImage {
         if let style = BubbleStyleRuntime.snapshot() { return BubbleStyleRenderer.image(style: style, count: count, fontSize: fontSize, color: color) }
         let label = String(min(max(count, 0), 99))
-        let scale = max(fontSize, 1) / 23
+        let scale = max(fontSize, 1) / 23 * BubbleStyleRuntime.overallScaleMultiplier()
         let format = UIGraphicsImageRendererFormat.default()
         format.opaque = false
-        let key = "ref590-v1|\(label)|\(fontSize)|\(color)|\(format.scale)"
+        let numberScale = BubbleStyleRuntime.numberScaleMultiplier()
+        let key = "ref590-v2|\(label)|\(scale)|\(numberScale)|\(color)|\(format.scale)"
         if let hit = cache[key] { return hit }
         let canvas = attachmentBounds(fontSize: fontSize).size
         let img = UIGraphicsImageRenderer(size: canvas, format: format).image { renderer in
@@ -178,7 +204,7 @@ enum CommentBubble {
             context.restoreGState()
             // Fixed body size for both 1 and 23. Center the number by its ink,
             // not the font's advance (which biases narrow digits sideways).
-            let font = UIFont.systemFont(ofSize: 10.8 * scale, weight: .semibold)
+            let font = UIFont.systemFont(ofSize: 10.8 * scale * numberScale, weight: .semibold)
             let text = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: color])
             let line = CTLineCreateWithAttributedString(text)
             let ink = CTLineGetBoundsWithOptions(line, [.useGlyphPathBounds])
@@ -246,6 +272,9 @@ struct InlineCommentParagraph: UIViewRepresentable {
     let fullJustify: Bool
     let zhLayout: Bool
     let paragraphEnd: Bool
+    let bodyStyle: ReaderBodyStyle
+    let regexMatcher: ReaderRegexHighlightMatcher
+    let regexRuns: [ReaderRegexHighlightRun]?
     let onTextTap: (() -> Void)?
     let onTap: () -> Void
     /// 长按选词后的菜单动作；nil 时不启用选择，正文点击仍交给翻页容器。
@@ -302,6 +331,9 @@ struct InlineCommentParagraph: UIViewRepresentable {
     init(text: String, count: Int, fontSize: CGFloat, lineSpacing: CGFloat,
          color: UIColor, continuation: Bool = false, fullJustify: Bool = false,
          zhLayout: Bool = false, paragraphEnd: Bool = true,
+         bodyStyle: ReaderBodyStyle = .init(),
+         regexMatcher: ReaderRegexHighlightMatcher = .disabled,
+         regexRuns: [ReaderRegexHighlightRun]? = nil,
          onTextTap: (() -> Void)? = nil,
          selection: ReaderTextSelectionActions? = nil,
          highlightLength: Int = 0,
@@ -320,6 +352,9 @@ struct InlineCommentParagraph: UIViewRepresentable {
         self.fullJustify = fullJustify
         self.zhLayout = zhLayout
         self.paragraphEnd = paragraphEnd
+        self.bodyStyle = bodyStyle
+        self.regexMatcher = regexMatcher
+        self.regexRuns = regexRuns
         self.onTextTap = onTextTap
         self.selection = selection
         self.highlightLength = highlightLength
@@ -360,7 +395,8 @@ struct InlineCommentParagraph: UIViewRepresentable {
         view.render(text: text, count: count, fontSize: fontSize, lineSpacing: lineSpacing,
                     color: color, continuation: continuation,
                     fullJustify: fullJustify, zhLayout: zhLayout,
-                    paragraphEnd: paragraphEnd)
+                    paragraphEnd: paragraphEnd, bodyStyle: bodyStyle,
+                    regexMatcher: regexMatcher, regexRuns: regexRuns)
         if let aloudHighlight {
             view.applyHighlight(length: context.coordinator.currentLength(model: aloudHighlight),
                                 color: highlightColor)
@@ -411,6 +447,14 @@ final class ReaderTextLayoutManager: NSLayoutManager {
             }
         }
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
+        guard let storage = textStorage, storage.length > 0,
+              let ink = storage.attribute(ReaderTextLayout.rulingKey, at: 0, effectiveRange: nil) as? UIColor else { return }
+        ink.setFill()
+        enumerateLineFragments(forGlyphRange: glyphsToShow) { rect, _, container, _, _ in
+            let width = min(rect.width, container.size.width)
+            UIBezierPath(rect: CGRect(x: origin.x + rect.minX, y: origin.y + rect.maxY - 1,
+                                      width: max(0, width), height: 0.5)).fill()
+        }
     }
 }
 
@@ -437,6 +481,9 @@ final class CommentTextView: UITextView, UIGestureRecognizerDelegate, UITextView
         let fullJustify: Bool
         let zhLayout: Bool
         let paragraphEnd: Bool
+        let bodyStyle: ReaderBodyStyle
+        let regexMatcher: ReaderRegexHighlightMatcher
+        let regexRuns: [ReaderRegexHighlightRun]?
     }
     private var paragraph: Paragraph?
     private var needsTypesetting = false
@@ -550,14 +597,18 @@ final class CommentTextView: UITextView, UIGestureRecognizerDelegate, UITextView
     func render(text: String, count: Int, fontSize: CGFloat, lineSpacing: CGFloat,
                 color: UIColor, continuation: Bool = false,
                 fullJustify: Bool = false, zhLayout: Bool = false,
-                paragraphEnd: Bool = true) {
+                paragraphEnd: Bool = true, bodyStyle: ReaderBodyStyle = .init(),
+                regexMatcher: ReaderRegexHighlightMatcher = .disabled,
+                regexRuns: [ReaderRegexHighlightRun]? = nil) {
         let key = "\(BubbleStyleRuntime.revision)|\(ReaderFontResolver.identity)|\(text)|\(count)|\(fontSize)|\(lineSpacing)|\(continuation)|\(fullJustify)|\(zhLayout)|\(paragraphEnd)|\(color)"
-        guard key != lastRenderKey else { return }
+        guard key != lastRenderKey || paragraph?.bodyStyle != bodyStyle
+                || paragraph?.regexMatcher != regexMatcher || paragraph?.regexRuns != regexRuns else { return }
         lastRenderKey = key
         paragraph = Paragraph(text: text, count: count, fontSize: fontSize,
                               lineSpacing: lineSpacing, color: color, continuation: continuation,
                               fullJustify: fullJustify, zhLayout: zhLayout,
-                              paragraphEnd: paragraphEnd)
+                              paragraphEnd: paragraphEnd, bodyStyle: bodyStyle,
+                              regexMatcher: regexMatcher, regexRuns: regexRuns)
         needsTypesetting = true
         typeset(width: bounds.width > 0 ? bounds.width : renderedWidth)
     }
@@ -575,9 +626,20 @@ final class CommentTextView: UITextView, UIGestureRecognizerDelegate, UITextView
             lineSpacing: paragraph.lineSpacing, color: paragraph.color,
             continuation: paragraph.continuation, width: width > 0 ? width : nil,
             fullJustify: paragraph.fullJustify, zhLayout: paragraph.zhLayout,
-            paragraphEnd: paragraph.paragraphEnd)
+            paragraphEnd: paragraph.paragraphEnd, bodyStyle: paragraph.bodyStyle)
+        let textLength = max(0, result.length - (paragraph.count > 0 ? 2 : 0))
+        let runs = paragraph.regexRuns ?? (paragraph.regexMatcher.isEmpty ? [] : paragraph.regexMatcher.runs(
+            (result.string as NSString).substring(to: textLength)))
+        if !runs.isEmpty {
+            let styled = NSMutableAttributedString(attributedString: result)
+            for run in runs where run.range.location >= 0 && NSMaxRange(run.range) <= textLength {
+                let color = UIColor(red: CGFloat(run.color.red), green: CGFloat(run.color.green),
+                                    blue: CGFloat(run.color.blue), alpha: 1)
+                styled.addAttribute(.foregroundColor, value: color, range: run.range)
+            }
+            attributedText = styled
+        } else { attributedText = result }
         bubbleIndex = paragraph.count > 0 ? result.length - 1 : nil
-        attributedText = result
         textContainerInset = .zero
         textContainer.lineFragmentPadding = 0
         textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)
@@ -605,7 +667,7 @@ final class CommentTextView: UITextView, UIGestureRecognizerDelegate, UITextView
             return
         }
         // 范围限定到原文，不把分隔空格和段评附件涂色。
-        let displayed = ReaderTextLayout.displayText(for: paragraph.text)
+        let displayed = ReaderTextLayout.displayText(for: paragraph.text, simplified: paragraph.bodyStyle.simplified)
         let length = min(displayed.prefix(requestedHighlightLength).utf16.count, textStorage.length)
         guard length > 0 else {
             setNeedsDisplay()

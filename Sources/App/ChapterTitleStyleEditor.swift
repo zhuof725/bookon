@@ -4,6 +4,8 @@ import SwiftUI
 /// 高级 CSS 覆盖在简单设置之上：CSS 写了哪一项就换哪一项。
 struct ChapterTitleStyleEditor: View {
     @ObservedObject var settings: ReadSettings
+    var showsOwnDone = true
+    @Environment(\.dismiss) private var dismiss
     @ThemePalette private var palette
     @State private var draft: String = ""
     @State private var loaded = false
@@ -17,6 +19,9 @@ struct ChapterTitleStyleEditor: View {
 
     private var effective: ChapterTitleStyle {
         var style = ChapterTitleStyle.simple(size: size, weight: weight, alignment: align)
+        style.readerMaxLines = settings.titleMaxLines
+        if settings.titleTopSpacing >= 0 { style.readerTopSpace = settings.titleTopSpacing }
+        if settings.titleBottomSpacing >= 0 { style.readerBottomSpace = settings.titleBottomSpacing }
         if advanced { style.merge(cssStyle) }
         return style
     }
@@ -41,6 +46,10 @@ struct ChapterTitleStyleEditor: View {
 
     var body: some View {
         Form {
+            Section {
+                Toggle("显示章节标题", isOn: settings.liveBinding(\.titleVisible))
+                    .accessibilityIdentifier("reader.title.visible")
+            }
             Section {
                 preview
                     .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
@@ -71,6 +80,16 @@ struct ChapterTitleStyleEditor: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("chapterTitle.align")
+                ReaderLayoutControl(title: "上方间距", identifier: "title.top",
+                                    value: settings.liveBinding(\.titleTopSpacing), range: -1...80,
+                                    displayValue: { $0 < 0 ? "自动" : "\(Int($0)) pt" })
+                ReaderLayoutControl(title: "下方间距", identifier: "title.bottom",
+                                    value: settings.liveBinding(\.titleBottomSpacing), range: -1...80,
+                                    displayValue: { $0 < 0 ? "自动" : "\(Int($0)) pt" })
+                Toggle("显示完整标题", isOn: Binding(get: { settings.titleMaxLines == 0 }, set: { value in
+                    settings.liveBinding(\.titleMaxLines).wrappedValue = value ? 0 : 1
+                }))
+                .accessibilityIdentifier("reader.title.full")
             } header: {
                 Text("标题样式")
             } footer: {
@@ -78,7 +97,7 @@ struct ChapterTitleStyleEditor: View {
             }
 
             Section {
-                Toggle("高级 CSS", isOn: $advanced)
+                Toggle("高级 CSS 样式", isOn: $advanced)
                     .accessibilityIdentifier("chapterTitle.advanced")
             } footer: {
                 Text("打开后用一段 CSS 覆盖上面的设置。支持 font-size、font-weight、color、background-color、text-align、letter-spacing、line-height、text-decoration、padding、border-bottom 等；可以直接粘带选择器的规则，只取花括号里的声明。")
@@ -101,7 +120,6 @@ struct ChapterTitleStyleEditor: View {
                         if !draft.isEmpty {
                             Button("清空") {
                                 draft = ""
-                                settings.chapterTitleCSS = ""
                             }
                             .appFont(.footnote)
                             .accessibilityIdentifier("chapterTitle.clear")
@@ -121,7 +139,6 @@ struct ChapterTitleStyleEditor: View {
                             ForEach(presets, id: \.title) { preset in
                                 Button {
                                     draft = preset.css
-                                    settings.chapterTitleCSS = preset.css
                                 } label: {
                                     Text(preset.title)
                                         .appFont(.footnote)
@@ -150,9 +167,13 @@ struct ChapterTitleStyleEditor: View {
         .navigationTitle("章节标题样式")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("完成") { editing = false }
+            if showsOwnDone {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("完成") {
+                        if editing { editing = false } else { dismiss() }
+                    }
                     .accessibilityIdentifier("chapterTitle.done")
+                }
             }
         }
         .task {
@@ -166,15 +187,20 @@ struct ChapterTitleStyleEditor: View {
         }
         .onChange(of: draft) { _, value in
             guard loaded else { return }
-            settings.chapterTitleCSS = value
+            settings.liveBinding(\.chapterTitleCSS).wrappedValue = value
         }
-        .onChange(of: size) { _, value in guard loaded else { return }; settings.chapterTitleSize = value }
-        .onChange(of: weight) { _, value in guard loaded else { return }; settings.chapterTitleWeight = value }
-        .onChange(of: align) { _, value in guard loaded else { return }; settings.chapterTitleAlign = value }
-        .onChange(of: advanced) { _, value in guard loaded else { return }; settings.chapterTitleAdvanced = value }
+        .onChange(of: size) { _, value in guard loaded else { return }; settings.liveBinding(\.chapterTitleSize).wrappedValue = value }
+        .onChange(of: weight) { _, value in guard loaded else { return }; settings.liveBinding(\.chapterTitleWeight).wrappedValue = value }
+        .onChange(of: align) { _, value in guard loaded else { return }; settings.liveBinding(\.chapterTitleAlign).wrappedValue = value }
+        .onChange(of: advanced) { _, value in guard loaded else { return }; settings.liveBinding(\.chapterTitleAdvanced).wrappedValue = value }
     }
 
     private func resetToDefault() {
+        settings.objectWillChange.send()
+        settings.titleVisible = true
+        settings.titleMaxLines = 0
+        settings.titleTopSpacing = -1
+        settings.titleBottomSpacing = -1
         draft = ""
         size = 0
         weight = 600
@@ -189,9 +215,13 @@ struct ChapterTitleStyleEditor: View {
 
     private var preview: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ChapterTitleView(title: "第一章 空屋", fontSize: CGFloat(settings.fontSize),
-                             color: UIColor(palette.primary), style: effective)
-                .frame(maxWidth: .infinity)
+            if settings.titleVisible {
+                ChapterTitleView(title: "第一章 空屋", fontSize: CGFloat(settings.fontSize),
+                                 color: UIColor(palette.primary), style: effective)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, CGFloat(effective.readerTopSpace ?? 0))
+                    .padding(.bottom, ChapterTitleLayout.bottomSpacing(fontSize: CGFloat(settings.fontSize), style: effective))
+            }
             Text("　　那年，我离开家乡，跟着堂嫂来到港城打工。")
                 .appFont(.system(size: CGFloat(settings.fontSize)))
                 .foregroundStyle(palette.primary.opacity(0.9))

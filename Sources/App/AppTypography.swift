@@ -69,8 +69,10 @@ struct AppFontStyle {
 struct AppTypography: ViewModifier {
     @ObservedObject private var manager = ReadingFontManager.shared
     @Environment(\.appTheme) private var theme
+    @Environment(\.readerUsesThemeUIFont) private var readerUsesThemeUIFont
     let style: AppFontStyle
     private var selectedName: String {
+        guard readerUsesThemeUIFont else { return "" }
         guard let override = theme.customization?.fontPostScriptName else { return manager.selectedPostScriptName }
         guard !override.isEmpty else { return "" }
         let available = manager.builtInFonts.contains { $0.id == override }

@@ -30,6 +30,8 @@ enum ReaderPaginator {
         var fontIdentity: String = ReaderFontResolver.identity
         /// 与 PageContentView 共用占位；参与 Equatable 以使邻章分页缓存失效。
         var pageFurniture: ReaderPageFurniture = .legacy
+        var bodyStyle = ReaderBodyStyle()
+        var regexMatcher = ReaderRegexHighlightMatcher.disabled
 
         var footerHeight: CGFloat { pageFurniture.showFooter ? ReaderPageFurniture.lineHeight : 0 }
         var footerGap: CGFloat { pageFurniture.footerSpace - footerHeight }
@@ -49,7 +51,7 @@ enum ReaderPaginator {
                 ChapterTitleLayout.height(title: chapterTitle, fontSize: fontSize,
                                           width: textWidth, style: titleStyle)
             }
-            return measured + ChapterTitleLayout.bottomSpacing(fontSize: fontSize, style: titleStyle)
+            return measured + CGFloat(titleStyle.readerTopSpace ?? 0) + ChapterTitleLayout.bottomSpacing(fontSize: fontSize, style: titleStyle)
                 + paragraphSpacing
         }
 
@@ -85,6 +87,7 @@ enum ReaderPaginator {
         var continuations = Set<Int>()
         var paragraphEnds = Set<Int>()
         var displayParagraphs: [Int: String] = [:]
+        var regexHighlights: [Int: [ReaderRegexHighlightRun]] = [:]
         var used: CGFloat = 0
         var offset = 0
         var pageStart = 0
@@ -103,7 +106,7 @@ enum ReaderPaginator {
             if configuration.bottomJustify,
                lineCount > 1,
                pageBlocks.allSatisfy({ if case .paragraph = $0 { return true }; return false }) {
-                let lineHeight = ReaderTextLayout.metrics(fontSize: configuration.fontSize).lineHeight
+                let lineHeight = ReaderTextLayout.metrics(fontSize: configuration.fontSize, weight: configuration.bodyStyle.weight).lineHeight
                 let advance = max(lineHeight + configuration.lineSpacing, 1)
                 let surplus = capacity - used
                 let extra = max(surplus, 0) / CGFloat(lineCount - 1)
@@ -121,7 +124,7 @@ enum ReaderPaginator {
                                   justifiedGap: justifiedGap,
                                   fullJustify: configuration.fullJustify,
                                   zhLayout: configuration.zhLayout,
-                                  displayParagraphs: displayParagraphs,
+                                  displayParagraphs: displayParagraphs, regexHighlights: regexHighlights,
                                   alignsBodyBottom: alignsBodyBottom))
             pageBlocks.removeAll(keepingCapacity: true)
             pageHeights.removeAll(keepingCapacity: true)
@@ -129,6 +132,7 @@ enum ReaderPaginator {
             continuations.removeAll(keepingCapacity: true)
             paragraphEnds.removeAll(keepingCapacity: true)
             displayParagraphs.removeAll(keepingCapacity: true)
+            regexHighlights.removeAll(keepingCapacity: true)
             used = 0
             pageStart = offset
         }
@@ -148,7 +152,9 @@ enum ReaderPaginator {
             switch block {
             case .paragraph(let text, let commentCount, let commentURL):
                 let rawChars = Array(text)
-                let chars = Array(ReaderTextLayout.displayText(for: text))
+                let displayed = ReaderTextLayout.displayText(for: text, simplified: configuration.bodyStyle.simplified)
+                let chars = Array(displayed)
+                let ruleRuns = configuration.regexMatcher.runs(in: displayed)
                 assert(rawChars.count == chars.count)
                 if chars.isEmpty { continue }
                 // Character 索引是阅读位置；TextKit 的字形区间是 UTF-16。
@@ -204,7 +210,7 @@ enum ReaderPaginator {
                                                continuation: continuation,
                                                fullJustify: configuration.fullJustify,
                                                zhLayout: configuration.zhLayout,
-                                               paragraphEnd: end == chars.count)
+                                               paragraphEnd: end == chars.count, bodyStyle: configuration.bodyStyle)
                         height = result.height
                         lineCount = result.count
                         if height <= room + 0.01 { break }
@@ -234,7 +240,7 @@ enum ReaderPaginator {
                                               continuation: continuation,
                                               fullJustify: configuration.fullJustify,
                                               zhLayout: configuration.zhLayout,
-                                              paragraphEnd: end == chars.count)
+                                              paragraphEnd: end == chars.count, bodyStyle: configuration.bodyStyle)
                         height = result.height
                         lineCount = result.count
                     }
@@ -242,6 +248,11 @@ enum ReaderPaginator {
                     let piece = String(rawChars[index..<end])
                     let displayPiece = String(chars[index..<end])
                     if displayPiece != piece { displayParagraphs[pageBlocks.count] = displayPiece }
+                    if !ruleRuns.isEmpty {
+                        let fragment = NSRange(location: utf16Offsets[index], length: utf16Offsets[end] - utf16Offsets[index])
+                        let clipped = ReaderRegexHighlightRun.clipped(ruleRuns, to: fragment)
+                        if !clipped.isEmpty { regexHighlights[pageBlocks.count] = clipped }
+                    }
                     append(.paragraph(text: piece,
                                       commentCount: isLast ? commentCount : 0,
                                       commentURL: isLast ? commentURL : nil),
@@ -281,12 +292,12 @@ enum ReaderPaginator {
                                  count: Int, commentCount: Int, width: CGFloat, fontSize: CGFloat,
                                  lineSpacing: CGFloat, continuation: Bool,
                                  fullJustify: Bool, zhLayout: Bool,
-                                 paragraphEnd: Bool) -> (count: Int, height: CGFloat) {
+                                 paragraphEnd: Bool, bodyStyle: ReaderBodyStyle) -> (count: Int, height: CGFloat) {
         let text = String(chars[start..<(start + count)])
         return measurer.rows(text: text, count: commentCount, width: width, fontSize: fontSize,
                              lineSpacing: lineSpacing, continuation: continuation,
                              fullJustify: fullJustify, zhLayout: zhLayout,
-                             paragraphEnd: paragraphEnd)
+                             paragraphEnd: paragraphEnd, bodyStyle: bodyStyle)
     }
 
     private struct LineEnd {
@@ -306,7 +317,7 @@ enum ReaderPaginator {
         view.attributedText = ReaderTextLayout.attributedText(text: text, count: commentCount,
             fontSize: configuration.fontSize, lineSpacing: configuration.lineSpacing,
             color: .black, continuation: continuation, width: width,
-            fullJustify: configuration.fullJustify, zhLayout: configuration.zhLayout)
+            fullJustify: configuration.fullJustify, zhLayout: configuration.zhLayout, bodyStyle: configuration.bodyStyle)
         view.textContainer.widthTracksTextView = false
         view.textContainer.heightTracksTextView = false
         view.textContainer.size = CGSize(width: width, height: .greatestFiniteMagnitude)

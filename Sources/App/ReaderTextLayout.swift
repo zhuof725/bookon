@@ -7,7 +7,27 @@ private final class TextViewSlot: @unchecked Sendable {
     var view: CommentTextView?
 }
 
+struct ReaderBodyStyle: Equatable {
+    var indent = 2
+    var tracking: CGFloat = 0
+    var weight: CGFloat = 0
+    var center = false
+    var underline = false
+    var simplified = false
+
+    init(indent: Int = 2, tracking: Double = 0, weight: Double = 0, center: Bool = false,
+         underline: Bool = false, simplified: Bool = false) {
+        self.indent = indent
+        self.tracking = CGFloat(tracking)
+        self.weight = CGFloat(weight)
+        self.center = center
+        self.underline = underline
+        self.simplified = simplified
+    }
+}
+
 enum ReaderTextLayout {
+    static let rulingKey = NSAttributedString.Key("ReaderRuling")
     fileprivate static let baselineKey = NSAttributedString.Key("ReaderTextBaseline")
     fileprivate static let commentTailKey = NSAttributedString.Key("ReaderCommentTailStart")
     fileprivate static let zhLayoutKey = NSAttributedString.Key("ReaderZhLayout")
@@ -41,30 +61,38 @@ enum ReaderTextLayout {
     }
 
     // UIKit 排版入口均在主线程；分页二分测量不重复解析字体。
-    private struct FontKey: Hashable { let name: String; let size: CGFloat; let bubbleRevision: Int }
+    private struct FontKey: Hashable { let name: String; let size: CGFloat; let bubbleRevision: Int; let weight: CGFloat }
     private nonisolated(unsafe) static var fontCache: [FontKey: Fonts] = [:]
     private nonisolated(unsafe) static var cachedIdentity = ""
 
-    static func metrics(fontSize: CGFloat, width: CGFloat? = nil) -> Metrics {
+    static func metrics(fontSize: CGFloat, width: CGFloat? = nil, weight: CGFloat = 0) -> Metrics {
+        let weight = weight.isFinite ? min(1, max(-1, weight)) : 0
         let size = fontSize.isFinite ? max(fontSize, 1) : 19
         let identity = ReaderFontResolver.identity
         if cachedIdentity != identity {
             fontCache.removeAll()
             cachedIdentity = identity
         }
-        let key = FontKey(name: identity, size: size, bubbleRevision: BubbleStyleRuntime.revision)
+        let key = FontKey(name: identity, size: size, bubbleRevision: BubbleStyleRuntime.revision, weight: weight)
         let fonts: Fonts
         if let cached = fontCache[key] {
             fonts = cached
         } else {
-            let selected = ReaderFontResolver.customFont(size: size)
-            let body = selected ?? UIFont.systemFont(ofSize: size)
+            let original = ReaderFontResolver.customFont(size: size)
+            let selected: UIFont? = if let original, weight >= 0.4,
+                let descriptor = original.fontDescriptor.withSymbolicTraits(original.fontDescriptor.symbolicTraits.union(.traitBold)) {
+                UIFont(descriptor: descriptor, size: size)
+            } else { original }
+            let body = selected ?? UIFont.systemFont(ofSize: size, weight: UIFont.Weight(rawValue: weight * 0.62))
             let fallback = CTFontCreateForString(body as CTFont, "汉" as CFString,
                                                 CFRange(location: 0, length: 1))
             // 系统 fallback 会随设备语言选择 PingFang HK/TC：其句读可能居中。
             // 阅读正文采用简体横排字形，让句读落在左下、开闭标点贴向文字侧。
             // 仍由字体提供 ink bearings，不移动 glyph origin 或破坏整格 advance。
-            let defaultCJK = UIFont(name: "PingFangSC-Regular", size: size)
+            let face = weight >= 0.65 ? "Semibold" : weight >= 0.25 ? "Medium"
+                : weight <= -0.65 ? "Thin" : weight <= -0.25 ? "Light" : "Regular"
+            let defaultCJK = UIFont(name: "PingFangSC-" + face, size: size)
+                ?? UIFont(name: "PingFangSC-Regular", size: size)
                 ?? UIFont(name: CTFontCopyPostScriptName(fallback) as String, size: size) ?? body
             let cjk = selected ?? defaultCJK
             let measuredCJK = selected.map { ReaderFontResolver.chineseFont(for: $0, fallback: defaultCJK, size: size) } ?? defaultCJK
@@ -93,16 +121,16 @@ enum ReaderTextLayout {
     /// Android ReadBookConfig stores line spacing as a tenth of the natural
     /// line-height multiplier (10 means 1.0H). TextKit wants the extra point
     /// distance between line fragments, so convert at the shared layout edge.
-    static func androidLineSpacingPoints(fontSize: CGFloat, setting: CGFloat) -> CGFloat {
-        let height = metrics(fontSize: fontSize).lineHeight
+    static func androidLineSpacingPoints(fontSize: CGFloat, setting: CGFloat, weight: CGFloat = 0) -> CGFloat {
+        let height = metrics(fontSize: fontSize, weight: weight).lineHeight
         let multiplier = max(setting, 0) / 10
         return max(height * multiplier - height, -height * 0.95)
     }
 
     /// Android paragraph spacing is also expressed in tenths of the actual
     /// font height, rather than as a raw point value.
-    static func androidParagraphSpacingPoints(fontSize: CGFloat, setting: CGFloat) -> CGFloat {
-        metrics(fontSize: fontSize).lineHeight * max(setting, 0) / 10
+    static func androidParagraphSpacingPoints(fontSize: CGFloat, setting: CGFloat, weight: CGFloat = 0) -> CGFloat {
+        metrics(fontSize: fontSize, weight: weight).lineHeight * max(setting, 0) / 10
     }
 
     /// 只给单标量字符加字距；组合字符、变体选择符、ZWJ 和 Latin run 不拆开。
@@ -122,8 +150,8 @@ enum ReaderTextLayout {
                                lineSpacing: CGFloat, color: UIColor,
                                continuation: Bool = false, width: CGFloat? = nil,
                                fullJustify: Bool = false, zhLayout: Bool = false,
-                               paragraphEnd: Bool = true) -> NSAttributedString {
-        let grid = metrics(fontSize: fontSize, width: width)
+                               paragraphEnd: Bool = true, bodyStyle: ReaderBodyStyle = .init()) -> NSAttributedString {
+        let grid = metrics(fontSize: fontSize, width: width, weight: bodyStyle.weight)
         let style = NSMutableParagraphStyle()
         // `lineSpacing` is already the point value shared by pagination and
         // rendering. Negative values are valid for Android's lower settings,
@@ -134,28 +162,28 @@ enum ReaderTextLayout {
         // Android adds paragraph spacing outside the paragraph's line layout;
         // the page/scroll containers do the same on iOS.
         style.paragraphSpacing = 0
-        style.alignment = fullJustify ? .justified : .left
+        style.alignment = bodyStyle.center ? .center : fullJustify ? .justified : .left
         // 只在显示副本中将纯中文成对 U+0022 识别为开/闭引号；原始正文不动，
         // 每个替换仍占一个 UTF-16 单元，分页、进度和命中索引一一对应。
-        let displayed = displayText(for: text)
+        let displayed = displayText(for: text, simplified: bodyStyle.simplified)
         style.lineBreakMode = .byWordWrapping
         style.lineBreakStrategy = []
         style.hyphenationFactor = 0
         style.headIndent = 0
         style.tailIndent = 0
-        // Android ContentProcessor inserts two full-width spaces before each
-        // paragraph. Measuring the same glyph keeps the indent out of justify
-        // distribution while preserving the source character offsets.
-        style.firstLineHeadIndent = continuation ? 0 : grid.indentWidth * 2
-        let attrs: [NSAttributedString.Key: Any] = [
+        // Match full-width ideographic cells without inserting extra characters.
+        style.firstLineHeadIndent = continuation ? 0 : grid.indentWidth * CGFloat(bodyStyle.indent)
+        var attrs: [NSAttributedString.Key: Any] = [
             .font: grid.font,
             .foregroundColor: color,
             .paragraphStyle: style,
             baselineKey: NSNumber(value: Double(grid.baseline)),
             zhLayoutKey: NSNumber(value: zhLayout),
-            fullJustifyKey: NSNumber(value: fullJustify),
+            fullJustifyKey: NSNumber(value: fullJustify && !bodyStyle.center),
             paragraphEndKey: NSNumber(value: paragraphEnd)
         ]
+        if bodyStyle.tracking != 0 { attrs[.kern] = bodyStyle.tracking }
+        if bodyStyle.underline { attrs[rulingKey] = color.withAlphaComponent(0.24) }
         let result = NSMutableAttributedString(string: displayed, attributes: attrs)
         // 中文与中文标点统一使用 PingFang SC 的原始横排字形，不设置 fwid、
         // kern、ligature 或逐字 glyph 位置；Latin / emoji 仍交给系统字体塑形。
@@ -208,7 +236,15 @@ enum ReaderTextLayout {
         return result
     }
 
-    static func displayText(for original: String) -> String {
+    static func displayText(for source: String, simplified: Bool = false) -> String {
+        // Conversion is display-only. Reject a transform that would move any
+        // Character/UTF-16 boundaries used by pagination and read-along.
+        let original: String = if simplified,
+            let transformed = source.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false),
+            transformed.count == source.count,
+            zip(source, transformed).allSatisfy({ String($0.0).utf16.count == String($0.1).utf16.count }) {
+            transformed
+        } else { source }
         let replacements = chineseDialogueQuotes(in: original)
         guard !replacements.isEmpty else { return original }
         let copy = NSMutableString(string: original)
@@ -359,22 +395,22 @@ enum ReaderTextLayout {
         func rows(text: String, count: Int, width: CGFloat, fontSize: CGFloat,
                   lineSpacing: CGFloat, continuation: Bool,
                   fullJustify: Bool = false, zhLayout: Bool = false,
-                  paragraphEnd: Bool = true) -> (count: Int, height: CGFloat) {
+                  paragraphEnd: Bool = true, bodyStyle: ReaderBodyStyle = .init()) -> (count: Int, height: CGFloat) {
             _ = height(text: text, count: count, width: width, fontSize: fontSize,
                        lineSpacing: lineSpacing, continuation: continuation,
                        fullJustify: fullJustify, zhLayout: zhLayout,
-                       paragraphEnd: paragraphEnd)
+                       paragraphEnd: paragraphEnd, bodyStyle: bodyStyle)
             return ReaderTextLayout.rows(of: view)
         }
 
         func height(text: String, count: Int, width: CGFloat, fontSize: CGFloat,
                     lineSpacing: CGFloat, continuation: Bool = false,
                     fullJustify: Bool = false, zhLayout: Bool = false,
-                    paragraphEnd: Bool = true) -> CGFloat {
+                    paragraphEnd: Bool = true, bodyStyle: ReaderBodyStyle = .init()) -> CGFloat {
             view.render(text: text, count: count, fontSize: fontSize, lineSpacing: lineSpacing,
                         color: .black, continuation: continuation,
                         fullJustify: fullJustify, zhLayout: zhLayout,
-                        paragraphEnd: paragraphEnd)
+                        paragraphEnd: paragraphEnd, bodyStyle: bodyStyle)
             return ReaderTextLayout.height(of: view, width: width)
         }
     }
