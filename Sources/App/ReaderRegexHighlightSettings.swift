@@ -62,16 +62,16 @@ struct ReaderRegexHighlightSettings: View {
 
     private var globalSection: some View {
         Section {
-            VStack(alignment: .leading, spacing: 16) {
-                Toggle("启用正则高亮", isOn: Binding(get: { preferences.isEnabled }, set: preferences.setEnabled))
-                    .appFont(.headline)
-                    .accessibilityIdentifier("reader.regexHighlight.enabled")
-                Text(preferences.isEnabled
-                     ? "当前已开启，启用的规则会为阅读页中的匹配文字着色。"
-                     : "当前已关闭，下面的规则只做配置，不会参与阅读页匹配。")
-                    .font(.subheadline)
-            }
-            .padding(.vertical, 8)
+            Toggle("启用正则高亮", isOn: Binding(get: { preferences.isEnabled }, set: { enabled in
+                preferences.setEnabled(enabled)
+            }))
+            .appFont(.headline)
+            .accessibilityIdentifier("reader.regexHighlight.enabled")
+            Text(preferences.isEnabled
+                 ? "当前已开启，启用的规则会为阅读页中的匹配文字着色。"
+                 : "当前已关闭，下面的规则只做配置，不会参与阅读页匹配。")
+                .font(.subheadline)
+                .listRowSeparator(.hidden)
         }
     }
 
@@ -150,8 +150,8 @@ struct ReaderRegexHighlightSettings: View {
                         ruleRow(rule).listRowSeparator(.hidden)
                     }
                 }
-                .onMove(perform: preferences.moveCustomRules)
-                .onDelete(perform: preferences.deleteCustomRules)
+                .onMove { indices, target in preferences.moveCustomRules(from: indices, to: target) }
+                .onDelete { indices in preferences.deleteCustomRules(at: indices) }
             }
             Button { addRule() } label: {
                 Label("添加自定义规则", systemImage: "plus.circle.fill")

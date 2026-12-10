@@ -21,7 +21,10 @@ struct AloudHighlightHarnessView: View {
                 Button("宽度") { narrow.toggle() }.accessibilityIdentifier("aloud.width")
                 Button("检查") { report = inspect() }.accessibilityIdentifier("aloud.inspect")
             }.buttonStyle(.bordered).font(.caption)
-            Text(report).font(.system(size: 4)).lineLimit(1).accessibilityIdentifier("aloud.report")
+            Text(report == "pending" ? "等待检查" : "检查结果")
+                .font(.caption2)
+                .accessibilityLabel(Text(verbatim: report))
+                .accessibilityIdentifier("aloud.report")
             Group {
                 if paged {
                     PageContentView(page: BookPage(blocks: blocks, startOffset: 0),

@@ -100,9 +100,20 @@ final class ReaderSettingsPanelTests: XCTestCase {
         for _ in 0..<3 where !rules.isHittable { app.swipeUp() }
         tap(rules)
         let enabled = app.switches["reader.regexHighlight.enabled"]
-        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+        let rulesDone = app.buttons["reader.regexHighlight.done"]
+        XCTAssertTrue(rulesDone.waitForExistence(timeout: 8))
+        let ready = NSPredicate { element, _ in
+            (element as? XCUIElement)?.isHittable == true
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: ready, object: enabled)], timeout: 8), .completed)
+        XCTAssertEqual(enabled.value as? String, "0")
         tap(enabled)
-        tap(app.buttons["reader.regexHighlight.done"])
+        XCTAssertEqual(enabled.value as? String, "1")
+        tap(rulesDone)
+        let enabledSummary = NSPredicate { element, _ in
+            (element as? XCUIElement)?.label.contains("5 条启用") == true
+        }
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: enabledSummary, object: rules)], timeout: 8), .completed)
         tap(control("done"))
         expectState(["status=true", "simplified=true"])
     }

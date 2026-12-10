@@ -16,6 +16,7 @@ struct ReaderPreferencesSheet<Speech: View>: View {
     @ViewBuilder let speech: () -> Speech
     @State private var tab: ReaderPreferencesTab
     @State private var route: ReaderSettingsDestination?
+    @State private var presentsRegexRules = false
     @Environment(\.dismiss) private var dismiss
     @ThemePalette private var palette
 
@@ -32,7 +33,7 @@ struct ReaderPreferencesSheet<Speech: View>: View {
             Form {
                 switch tab {
                 case .theme: ReaderThemeSettings(settings: settings, onOpen: { route = $0 })
-                case .display: ReaderDisplaySettings(settings: settings)
+                case .display: ReaderDisplaySettings(settings: settings, onOpenRegexRules: { presentsRegexRules = true })
                 case .speech: speech()
                 }
             }
@@ -54,6 +55,12 @@ struct ReaderPreferencesSheet<Speech: View>: View {
         .readerInterfaceFont(settings.interfaceUsesThemeFont)
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
+        .sheet(isPresented: $presentsRegexRules) {
+            ReaderRegexHighlightSettings(preferences: .shared)
+                .readerInterfaceFont(settings.interfaceUsesThemeFont)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.hidden)
+        }
         .accessibilityIdentifier("reader.preferences")
     }
 
@@ -69,6 +76,7 @@ struct ReaderPreferencesSheet<Speech: View>: View {
 
 struct ReaderDisplaySettings: View {
     @ObservedObject var settings: ReadSettings
+    let onOpenRegexRules: () -> Void
 
     var body: some View {
         Section("屏幕设置") {
@@ -97,24 +105,28 @@ struct ReaderDisplaySettings: View {
         } footer: {
             Text("影响阅读菜单、目录、设置和搜索，不改变正文字体。")
         }
-        ReaderRegexHighlightEntry()
+        ReaderRegexHighlightEntry(onOpen: onOpenRegexRules)
     }
 }
 
 private struct ReaderRegexHighlightEntry: View {
     @ObservedObject private var rules = ReaderRegexHighlightPreferences.shared
-
-    @State private var presentsRules = false
+    let onOpen: () -> Void
 
     var body: some View {
         Section("正则高亮") {
-            Button { presentsRules = true } label: {
-                LabeledContent("高亮规则", value: rules.isEnabled ? "\(rules.enabledCount) 条启用" : "已关闭")
+            Button(action: onOpen) {
+                LabeledContent {
+                    HStack(spacing: 8) {
+                        Text(rules.isEnabled ? "\(rules.enabledCount) 条启用" : "已关闭")
+                        Image(systemName: "chevron.right").font(.caption).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.secondary)
+                } label: { Text("高亮规则") }
             }
             .foregroundStyle(.primary)
             .accessibilityIdentifier("reader.display.regex")
         }
-        .sheet(isPresented: $presentsRules) { ReaderRegexHighlightSettings(preferences: rules) }
     }
 }
 
