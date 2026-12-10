@@ -242,7 +242,7 @@ struct ReaderRegexHighlightMatcher: Equatable, Sendable {
 @MainActor
 final class ReaderRegexHighlightPreferences {
     static let shared = ReaderRegexHighlightPreferences()
-    static let defaultsKey = "reader.regexHighlight.v1"
+    nonisolated static let defaultsKey = "reader.regexHighlight.v1"
 
     private struct BuiltinOverride: Codable, Equatable {
         var isEnabled: Bool

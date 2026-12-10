@@ -136,7 +136,7 @@ struct ReaderThemeSettings: View {
 
     // MARK: 全屏与手势
 
-    private var turnGestureSection: some View {
+    @ViewBuilder private var turnGestureSection: some View {
         Section {
             Toggle("全屏翻页", isOn: settings.liveBinding(\.fullScreenPageTurn))
                 .accessibilityIdentifier("reader.settings.fullScreen")

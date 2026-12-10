@@ -8,7 +8,7 @@ struct ReaderRegexHighlightSettings: View {
     @State private var editMode: EditMode = .inactive
     @State private var editor: EditorRequest?
 
-    init(preferences: ReaderRegexHighlightPreferences = .shared) {
+    init(preferences: ReaderRegexHighlightPreferences) {
         self.preferences = preferences
     }
 

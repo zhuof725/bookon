@@ -124,7 +124,7 @@ enum ReaderThemeParseError: LocalizedError, Equatable {
 
 /// 用户自己存下来的主题。以 JSON 放进 UserDefaults，不复制图片文件：
 /// 图片背景在保存时落成纯色，导入的主题同样只走纯色。
-struct ReaderThemePreset: Identifiable, Equatable {
+struct ReaderThemePreset: Codable, Identifiable, Equatable {
     static let storageKey = "reader.themePresets.v1"
     static let maximumCount = 20
 

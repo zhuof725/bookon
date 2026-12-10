@@ -629,7 +629,7 @@ final class CommentTextView: UITextView, UIGestureRecognizerDelegate, UITextView
             paragraphEnd: paragraph.paragraphEnd, bodyStyle: paragraph.bodyStyle)
         let textLength = max(0, result.length - (paragraph.count > 0 ? 2 : 0))
         let runs = paragraph.regexRuns ?? (paragraph.regexMatcher.isEmpty ? [] : paragraph.regexMatcher.runs(
-            (result.string as NSString).substring(to: textLength)))
+            in: (result.string as NSString).substring(to: textLength)))
         if !runs.isEmpty {
             let styled = NSMutableAttributedString(attributedString: result)
             for run in runs where run.range.location >= 0 && NSMaxRange(run.range) <= textLength {
