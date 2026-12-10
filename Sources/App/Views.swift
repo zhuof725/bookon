@@ -1624,29 +1624,34 @@ struct ReaderView: View {
                                pages: renderedPages(prepared.pages, at: prepared.index))
     }
 
-    private var pageTurnContainer: some View {
+    private var pageTurnContainer: PageTurnView {
         let previous = preparedChapter(at: previousChapter)
         let next = preparedChapter(at: nextChapter)
-        return PageTurnView(pages: renderedPages(pages, at: index), current: $pageIndex, style: turnStyle,
-                     background: UIColor(theme.bg),
-                     onEdge: { dir in DispatchQueue.main.async { goAcrossEdge(dir) } },
-                     onTapCenter: { toggleBars() }, contentID: pageContentID,
-                     fullScreenTap: settings.fullScreenPageTurn,
-                     onSwipeUp: settings.swipeUpToExit && !showBars && !showSettings && !editingFurniture ? requestReaderExit : nil,
-                     chapterDirection: pendingChapterDirection,
-                     onContentTransitionCompleted: {
-                         pendingEdge = nil
-                         pendingChapterDirection = 0
-                         if let current = preparedChapters[index], current.contentID == pageContentID,
-                            current.configuration != pageConfiguration(for: index) { repaginate() }
-                     },
-                     previousChapter: pageTurnChapter(previous),
-                     nextChapter: pageTurnChapter(next),
-                     onChapterTransition: { direction, page in
-                         if let target = direction > 0 ? next : previous {
-                             adoptPreparedChapter(target, page: page)
-                         }
-                     })
+        let onSwipeUp: (() -> Void)?
+        if settings.swipeUpToExit && !showBars && !showSettings && !editingFurniture {
+            onSwipeUp = { requestReaderExit() }
+        } else {
+            onSwipeUp = nil
+        }
+        return PageTurnView(
+            pages: renderedPages(pages, at: index), current: $pageIndex, style: turnStyle,
+            background: UIColor(theme.bg), onEdge: { direction in
+                DispatchQueue.main.async { goAcrossEdge(direction) }
+            }, onTapCenter: { toggleBars() }, contentID: pageContentID,
+            fullScreenTap: settings.fullScreenPageTurn, onSwipeUp: onSwipeUp,
+            chapterDirection: pendingChapterDirection,
+            onContentTransitionCompleted: {
+                pendingEdge = nil
+                pendingChapterDirection = 0
+                if let current = preparedChapters[index], current.contentID == pageContentID,
+                   current.configuration != pageConfiguration(for: index) { repaginate() }
+            }, previousChapter: pageTurnChapter(previous), nextChapter: pageTurnChapter(next),
+            onChapterTransition: { direction, page in
+                if let target = direction > 0 ? next : previous {
+                    adoptPreparedChapter(target, page: page)
+                }
+            }
+        )
     }
 
     @ViewBuilder
